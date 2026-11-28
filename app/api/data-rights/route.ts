@@ -20,14 +20,13 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    let body: {
-      fullName?: unknown
-      email?: unknown
-      rightType?: unknown
-      details?: unknown
-    }
+    let body: Record<string, unknown>
     try {
-      body = await request.json()
+      const parsedBody: unknown = await request.json()
+      if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+        return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+      }
+      body = parsedBody as Record<string, unknown>
     } catch {
       return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
     }

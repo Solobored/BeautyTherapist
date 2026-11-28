@@ -94,19 +94,31 @@ CREATE POLICY "Users can read their own orders"
   FOR SELECT
   USING (auth.uid() = user_id);
 
-REVOKE ALL ON public.orders FROM anon, authenticated;
+REVOKE ALL ON public.orders FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.orders TO service_role;
 
 DROP POLICY IF EXISTS "public_insert_reviews" ON public.reviews;
-REVOKE INSERT, UPDATE, DELETE ON public.reviews FROM anon, authenticated;
+REVOKE ALL ON public.reviews FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.reviews TO anon, authenticated;
 GRANT ALL ON public.reviews TO service_role;
 
-REVOKE ALL ON public.seller_auth_credentials FROM anon, authenticated;
-REVOKE ALL ON public.seller_auth_sessions FROM anon, authenticated;
-REVOKE ALL ON public.coupon_redemptions FROM anon, authenticated;
-REVOKE ALL ON public.shared_checkout_sessions FROM anon, authenticated;
-REVOKE ALL ON public.data_rights_requests FROM anon, authenticated;
+CREATE TABLE IF NOT EXISTS public.data_rights_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL CHECK (char_length(full_name) BETWEEN 1 AND 120),
+  email TEXT NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
+  right_type TEXT NOT NULL CHECK (
+    right_type IN ('acceso', 'rectificacion', 'cancelacion', 'oposicion', 'portabilidad', 'bloqueo')
+  ),
+  details TEXT CHECK (details IS NULL OR char_length(details) <= 4000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.data_rights_requests ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.seller_auth_credentials FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.seller_auth_sessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.coupon_redemptions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.shared_checkout_sessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.data_rights_requests FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.seller_auth_credentials TO service_role;
 GRANT ALL ON public.seller_auth_sessions TO service_role;
 GRANT ALL ON public.coupon_redemptions TO service_role;

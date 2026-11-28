@@ -217,6 +217,20 @@ CREATE TABLE product_reviews (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+-- Data-rights requests are only writable by the trusted server role.
+CREATE TABLE data_rights_requests (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  full_name TEXT NOT NULL CHECK (char_length(full_name) BETWEEN 1 AND 120),
+  email TEXT NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
+  right_type TEXT NOT NULL CHECK (
+    right_type IN ('acceso', 'rectificacion', 'cancelacion', 'oposicion', 'portabilidad', 'bloqueo')
+  ),
+  details TEXT CHECK (details IS NULL OR char_length(details) <= 4000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE data_rights_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.data_rights_requests FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.data_rights_requests TO service_role;
 -- Indexes
 CREATE INDEX idx_profiles_email ON profiles(email);
 CREATE INDEX idx_seller_auth_credentials_email ON seller_auth_credentials(email);
@@ -367,7 +381,7 @@ CREATE POLICY "Anyone can read approved reviews" ON product_reviews FOR
 SELECT USING (status = 'approved');
 CREATE POLICY "Users can read their own reviews" ON product_reviews FOR
 SELECT USING (auth.uid() = user_id);
-REVOKE ALL ON public.profiles FROM anon;
+REVOKE ALL ON public.profiles FROM PUBLIC, anon;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -376,12 +390,12 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.profiles TO service_role;
-REVOKE ALL ON public.seller_auth_credentials FROM anon, authenticated;
+REVOKE ALL ON public.seller_auth_credentials FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.seller_auth_credentials TO service_role;
-REVOKE ALL ON public.seller_auth_sessions FROM anon, authenticated;
+REVOKE ALL ON public.seller_auth_sessions FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -413,17 +427,17 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.product_images TO service_role;
-REVOKE ALL ON public.addresses FROM anon, authenticated;
+REVOKE ALL ON public.addresses FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.addresses TO service_role;
-REVOKE ALL ON public.orders FROM anon, authenticated;
+REVOKE ALL ON public.orders FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.orders TO service_role;
-REVOKE ALL ON public.order_items FROM anon, authenticated;
+REVOKE ALL ON public.order_items FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -437,7 +451,7 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.coupons TO service_role;
-REVOKE ALL ON public.coupon_redemptions FROM anon, authenticated;
+REVOKE ALL ON public.coupon_redemptions FROM PUBLIC, anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -460,8 +474,8 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.blog_posts TO service_role;
-GRANT SELECT ON public.product_reviews TO anon;
-REVOKE INSERT, UPDATE, DELETE ON public.product_reviews FROM anon, authenticated;
+REVOKE ALL ON public.product_reviews FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.product_reviews TO anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
