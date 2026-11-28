@@ -95,14 +95,51 @@ describe('checkout split payments behaviour', () => {
     expect(getValidSellerAccessToken).not.toHaveBeenCalled()
   })
 
-  it('uses database prices and product data instead of client-supplied values', async () => {
+  it('rejects Chilean shipping regions that do not match the delivery commune', async () => {
+    const { POST } = require('@/app/api/checkout/route')
+    const { resolveServerShippingClp } = require('@/lib/shipping-checkout-server')
+    const { createPreference } = require('@/lib/mercadopago')
+
+    const response = await POST({
+      headers: new Headers(),
+      json: async () => ({
+        items: [{ productId: '11111111-1111-4111-8111-111111111111', quantity: 1 }],
+        buyerEmail: 'buyer@test.com',
+        buyerName: 'Buyer',
+        buyerPhone: '123',
+        shippingAddress: {
+          street: 'Calle',
+          city: 'Concepción',
+          state: 'RM',
+          zip: '0000',
+          country: 'Chile',
+        },
+        shippingKind: 'international',
+        chileRegionCode: 'rm',
+        chileDeliveryChannel: 'domicilio',
+      }),
+    })
+
+    expect(response.status).toBe(400)
+    expect(resolveServerShippingClp).not.toHaveBeenCalled()
+    expect(createPreference).not.toHaveBeenCalled()
+  })
+
+  it('uses database prices and server shipping instead of client-supplied values', async () => {
     const { POST } = require('@/app/api/checkout/route')
     const { supabaseServer } = require('@/lib/supabase-server')
     const { createPreference } = require('@/lib/mercadopago')
     const { getValidSellerAccessToken } = require('@/lib/mercadopago-oauth')
+    const { resolveServerShippingClp } = require('@/lib/shipping-checkout-server')
     const productId = '11111111-1111-4111-8111-111111111111'
     const orderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
     const insertedOrder: Record<string, unknown> = {}
+
+    resolveServerShippingClp.mockResolvedValueOnce({
+      ok: true,
+      clp: 25000,
+      mode: 'international_flat',
+    })
 
     supabaseServer.from.mockImplementation((table: string) => {
       if (table === 'products') {
@@ -166,9 +203,9 @@ describe('checkout split payments behaviour', () => {
         buyerName: 'Buyer',
         buyerPhone: '123',
         shippingAddress: { street: 'Calle', city: 'Santiago', state: 'RM', zip: '0000', country: 'USA' },
-        shippingKind: 'international',
+        shippingKind: 'national',
         subtotal: 1,
-        shippingCost: 0,
+        shippingCost: 1,
         discount: 0,
         total: 1,
       }),
@@ -177,9 +214,9 @@ describe('checkout split payments behaviour', () => {
     expect(response.status).toBe(200)
     expect(insertedOrder).toMatchObject({
       subtotal: 1200,
-      shipping_cost: 0,
+      shipping_cost: 25000,
       discount: 0,
-      total: 1200,
+      total: 26200,
       items: [{
         product_id: productId,
         product_name: 'Nombre real',
@@ -190,8 +227,19 @@ describe('checkout split payments behaviour', () => {
     })
     expect(insertedOrder).not.toHaveProperty('user_id', 'buyer-123')
     expect(createPreference).toHaveBeenCalledWith(expect.objectContaining({
-      items: [expect.objectContaining({ title: 'Nombre real', unit_price: 1200 })],
+      items: expect.arrayContaining([
+        expect.objectContaining({ title: 'Nombre real', unit_price: 1200 }),
+        expect.objectContaining({ title: 'Envío', unit_price: 25000 }),
+      ]),
     }))
-    expect(await response.json()).toMatchObject({ orderId, orderAccessToken: expect.any(String) })
+    expect(resolveServerShippingClp).toHaveBeenCalledWith(expect.objectContaining({
+      shippingKind: 'international',
+      shippingAddress: { country: 'USA' },
+    }))
+    expect(await response.json()).toMatchObject({
+      initPoint: 'https://mercadopago.test/pay',
+      orderId,
+      orderAccessToken: expect.any(String),
+    })
   })
 })

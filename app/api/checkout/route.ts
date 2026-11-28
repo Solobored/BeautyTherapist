@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase-server'
 import { createPreference } from '@/lib/mercadopago'
 import { getValidSellerAccessToken } from '@/lib/mercadopago-oauth'
-import { type ShippingKind } from '@/lib/shipping'
+import { isChileCountry, type ShippingKind } from '@/lib/shipping'
 import { resolveServerShippingClp } from '@/lib/shipping-checkout-server'
+import { validateCommuneInRegion } from '@/lib/chile-regions-communes'
 import type { ChileDeliveryChannel } from '@/lib/chile-shipping'
 import { reserveCouponRedemptionForOrder, validateCouponForCheckout } from '@/lib/coupons'
 import {
@@ -142,11 +143,23 @@ export async function POST(request: NextRequest) {
     }
 
     const cartItems = Array.from(quantities, ([productId, quantity]) => ({ productId, quantity }))
-    const shippingKind: ShippingKind = body.shippingKind === 'international' ? 'international' : 'national'
+    const destinationIsChile = isChileCountry(address.country)
+    const shippingKind: ShippingKind = destinationIsChile ? 'national' : 'international'
     const chileChannel: ChileDeliveryChannel | undefined =
       body.chileDeliveryChannel === 'punto' || body.chileDeliveryChannel === 'domicilio'
         ? body.chileDeliveryChannel
         : undefined
+
+    if (
+      destinationIsChile &&
+      (!body.chileRegionCode?.trim() ||
+        !validateCommuneInRegion(address.city.trim(), body.chileRegionCode.trim()))
+    ) {
+      return NextResponse.json(
+        { error: 'La comuna no coincide con la región de envío seleccionada.' },
+        { status: 400 }
+      )
+    }
 
     const shippingResolved = await resolveServerShippingClp({
       shippingKind,

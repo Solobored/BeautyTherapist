@@ -37,11 +37,15 @@ const AddressMapPicker = dynamic(
 )
 
 const INTERNATIONAL_CLP = Number(process.env.NEXT_PUBLIC_SHIPPING_INTERNATIONAL_CLP ?? '25000')
-/** Preview si el comprador elige “Nacional” pero el país no es Chile (el servidor aplica la misma lógica). */
-const NATIONAL_NON_CHILE_CLP = Number(process.env.NEXT_PUBLIC_SHIPPING_NATIONAL_CLP ?? '5000')
 
 function normCountry(s: string) {
   return s.trim().toLowerCase()
+}
+
+function shippingKindForCountry(country: string): 'national' | 'international' {
+  return ['chile', 'cl', 'republic of chile', 'república de chile'].includes(normCountry(country))
+    ? 'national'
+    : 'international'
 }
 
 type CheckoutCoupon = {
@@ -133,7 +137,8 @@ function CheckoutContent() {
           city: defaultAddress.city,
           state: defaultAddress.state,
           zip: defaultAddress.zipCode,
-          country: defaultAddress.country
+          country: defaultAddress.country,
+          shippingKind: shippingKindForCountry(defaultAddress.country),
         }))
       }
     }
@@ -165,20 +170,23 @@ function CheckoutContent() {
       couponCode?: string | null
       items?: Array<{ id: string; name: string; nameEs?: string; brand?: string; price: number; image: string; quantity: number }>
     }) => {
-      setFormData((prev) => ({
-        ...prev,
-        fullName: decoded.fullName ?? prev.fullName,
-        email: decoded.email ?? prev.email,
-        phone: decoded.phone ?? prev.phone,
-        address: decoded.address ?? prev.address,
-        city: decoded.city ?? prev.city,
-        state: decoded.state ?? prev.state,
-        zip: decoded.zip ?? prev.zip,
-        country: decoded.country ?? prev.country,
-        shippingKind: decoded.shippingKind ?? prev.shippingKind,
-        chileRegionCode: decoded.chileRegionCode ?? prev.chileRegionCode,
-        chileDeliveryChannel: decoded.chileDeliveryChannel ?? prev.chileDeliveryChannel,
-      }))
+      setFormData((prev) => {
+        const country = typeof decoded.country === 'string' ? decoded.country : prev.country
+        return {
+          ...prev,
+          fullName: decoded.fullName ?? prev.fullName,
+          email: decoded.email ?? prev.email,
+          phone: decoded.phone ?? prev.phone,
+          address: decoded.address ?? prev.address,
+          city: decoded.city ?? prev.city,
+          state: decoded.state ?? prev.state,
+          zip: decoded.zip ?? prev.zip,
+          country,
+          shippingKind: shippingKindForCountry(country),
+          chileRegionCode: decoded.chileRegionCode ?? prev.chileRegionCode,
+          chileDeliveryChannel: decoded.chileDeliveryChannel ?? prev.chileDeliveryChannel,
+        }
+      })
 
       if (decoded.mapPin) {
         setMapPin(decoded.mapPin)
@@ -240,14 +248,14 @@ function CheckoutContent() {
   const isChile = ['chile', 'cl', 'república de chile', 'republic of chile'].includes(normCountry(formData.country))
 
   const shippingCost = useMemo(() => {
-    if (formData.shippingKind === 'international') {
+    if (shippingKindForCountry(formData.country) === 'international') {
       return Number.isFinite(INTERNATIONAL_CLP) ? INTERNATIONAL_CLP : 25000
     }
-    if (isChile && formData.shippingKind === 'national') {
+    if (isChile) {
       return chileQuoteClp ?? 0
     }
-    return Number.isFinite(NATIONAL_NON_CHILE_CLP) ? NATIONAL_NON_CHILE_CLP : 5000
-  }, [formData.shippingKind, isChile, chileQuoteClp])
+    return 0
+  }, [formData.country, isChile, chileQuoteClp])
 
   const cartLines = useMemo(
     () => items.map((i) => ({ productId: i.id, quantity: i.quantity })),
@@ -483,7 +491,8 @@ function CheckoutContent() {
           city: address.city,
           state: address.state,
           zip: address.zipCode,
-          country: address.country
+          country: address.country,
+          shippingKind: shippingKindForCountry(address.country),
         }))
       }
     }
@@ -834,12 +843,10 @@ function CheckoutContent() {
                         value={formData.country}
                         onValueChange={(value) => {
                           setFormData(prev => {
-                            const isChile = value === 'Chile'
                             return {
                               ...prev,
                               country: value,
-                              // Auto-select international shipping if not Chile
-                              shippingKind: isChile ? prev.shippingKind : 'international',
+                              shippingKind: shippingKindForCountry(value),
                               chileRegionCode: '',
                               city: '',
                               state: ''
@@ -894,8 +901,7 @@ function CheckoutContent() {
                     <RadioGroup
                       value={formData.shippingKind}
                       onValueChange={(value) => {
-                        // Solo permitir cambiar a 'national' si el país es Chile
-                        if (value === 'national' && formData.country !== 'Chile') {
+                        if (value !== shippingKindForCountry(formData.country)) {
                           return
                         }
                         handleInputChange('shippingKind', value as 'national' | 'international')
@@ -903,14 +909,14 @@ function CheckoutContent() {
                       className="space-y-3"
                     >
                       <label className={`flex items-center gap-3 p-4 rounded-xl border border-border transition-colors ${
-                        formData.country === 'Chile' 
+                        shippingKindForCountry(formData.country) === 'national'
                           ? 'cursor-pointer hover:border-accent has-[:checked]:border-accent has-[:checked]:bg-accent/5'
                           : 'cursor-not-allowed opacity-50'
                       }`}>
                         <RadioGroupItem 
                           value="national" 
                           id="ship-national"
-                          disabled={formData.country !== 'Chile'}
+                          disabled={shippingKindForCountry(formData.country) !== 'national'}
                         />
                         <div className="flex-1">
                           <p className="font-medium">Chile</p>
@@ -919,8 +925,16 @@ function CheckoutContent() {
                           </p>
                         </div>
                       </label>
-                      <label className="flex items-center gap-3 p-4 rounded-xl border border-border cursor-pointer hover:border-accent transition-colors has-[:checked]:border-accent has-[:checked]:bg-accent/5">
-                        <RadioGroupItem value="international" id="ship-international" />
+                      <label className={`flex items-center gap-3 p-4 rounded-xl border border-border transition-colors ${
+                        shippingKindForCountry(formData.country) === 'international'
+                          ? 'cursor-pointer hover:border-accent has-[:checked]:border-accent has-[:checked]:bg-accent/5'
+                          : 'cursor-not-allowed opacity-50'
+                      }`}>
+                        <RadioGroupItem
+                          value="international"
+                          id="ship-international"
+                          disabled={shippingKindForCountry(formData.country) !== 'international'}
+                        />
                         <div className="flex-1">
                           <p className="font-medium">Internacional</p>
                           <p className="text-sm text-muted-foreground">
@@ -1019,13 +1033,6 @@ function CheckoutContent() {
                           )}
                         </div>
                       </div>
-                    )}
-
-                    {formData.shippingKind === 'national' && !isChile && (
-                      <p className="text-sm text-muted-foreground">
-                        Envío nacional fuera de Chile (país distinto): tarifa plana estimada{' '}
-                        {formatClp(NATIONAL_NON_CHILE_CLP)}. Verifica el país en el formulario.
-                      </p>
                     )}
 
                     {formData.shippingKind === 'international' && (
