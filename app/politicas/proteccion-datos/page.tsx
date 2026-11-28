@@ -1,9 +1,13 @@
 import Link from 'next/link'
 import type { Metadata } from 'next'
+import { toAbsoluteUrl } from '@/lib/site-url'
 
 export const metadata: Metadata = {
   title: 'Protección de Datos Personales',
   description: 'Todo sobre cómo Beauty & Therapy trata tus datos personales, conforme a la Ley 21.719.',
+  alternates: {
+    canonical: toAbsoluteUrl('/politicas/proteccion-datos'),
+  },
 }
 
 const links = [

@@ -1,27 +1,56 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPayment, searchLatestPaymentByExternalReference } from '@/lib/mercadopago'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import {
   applyApprovedPaymentToOrder,
   applyRejectedPaymentToOrder,
   ensureApprovedOrderNotifications,
 } from '@/lib/order-payment'
+import { verifyOrderAccess } from '@/lib/order-access.server'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as {
-      orderId?: string
-      paymentId?: string
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 4096) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
     }
 
-    const orderId = body.orderId?.trim()
-    const paymentId = body.paymentId?.trim()
+    const limit = await checkDistributedRateLimit(`checkout-confirm:${clientIp(request)}`, 20, 10 * 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
 
-    if (!orderId) {
-      return NextResponse.json({ error: 'Falta el identificador del pedido.' }, { status: 400 })
+    let body: {
+      orderId?: string
+      paymentId?: string
+      orderAccessToken?: string
+    }
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
+    const paymentId = typeof body.paymentId === 'string' ? body.paymentId.trim() : ''
+    const orderAccessToken = typeof body.orderAccessToken === 'string' ? body.orderAccessToken : ''
+
+    if (!orderId || !orderAccessToken) {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+    if (paymentId && !/^\d{1,30}$/.test(paymentId)) {
+      return NextResponse.json({ error: 'Identificador de pago inválido.' }, { status: 400 })
+    }
+
+    if (!(await verifyOrderAccess(orderId, orderAccessToken))) {
+      return NextResponse.json({ error: 'No autorizado.' }, { status: 403 })
     }
 
     const { data: order, error } = await supabaseServer
@@ -31,7 +60,8 @@ export async function POST(request: NextRequest) {
       .maybeSingle()
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
+      console.error('checkout confirm order lookup failed', error)
+      return NextResponse.json({ error: 'No se pudo consultar el pedido.' }, { status: 500 })
     }
 
     if (!order) {
@@ -39,7 +69,7 @@ export async function POST(request: NextRequest) {
     }
 
     const normalizedPaymentStatus = String(order.payment_status || '').toLowerCase()
-    if (normalizedPaymentStatus === 'completed' || normalizedPaymentStatus === 'pending' || normalizedPaymentStatus === 'in_process') {
+    if (normalizedPaymentStatus === 'completed') {
       await ensureApprovedOrderNotifications(orderId)
       return NextResponse.json({
         ok: true,
@@ -64,12 +94,15 @@ export async function POST(request: NextRequest) {
     const payment = resolvedPayment
     const paymentOrderId = payment.external_reference || payment.metadata?.order_id
 
-    if (paymentOrderId && paymentOrderId !== orderId) {
+    if (paymentOrderId !== orderId) {
       return NextResponse.json({ error: 'El pago no coincide con el pedido.' }, { status: 400 })
     }
 
     if (payment.status === 'approved') {
-      await applyApprovedPaymentToOrder(orderId, payment)
+      const applied = await applyApprovedPaymentToOrder(orderId, payment)
+      if (!applied.ok) {
+        return NextResponse.json({ error: 'No se pudo validar el pago con el total del pedido.' }, { status: 409 })
+      }
       return NextResponse.json({ ok: true, status: 'approved' })
     }
 
@@ -81,9 +114,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, status: payment.status })
   } catch (error) {
     console.error('checkout confirm', error)
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Error interno al confirmar el pedido.' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Error interno al confirmar el pedido.' }, { status: 500 })
   }
 }

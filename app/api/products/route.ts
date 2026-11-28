@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { getSellerSessionFromRequest } from '@/lib/seller-session-server'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
   try {
+    const limit = await checkDistributedRateLimit(`products-read:${clientIp(request)}`, 120, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
     const { searchParams } = new URL(request.url)
     const brandId = searchParams.get('brandId')?.trim()
     const search = searchParams.get('search')?.trim()
@@ -44,7 +53,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (search) {
-      const safeSearch = search.replace(/[%_,]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const safeSearch = search.replace(/[^\p{L}\p{N}\s'-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
       if (safeSearch) {
         query = query.or(`name_es.ilike.%${safeSearch}%,name_en.ilike.%${safeSearch}%`)
       }

@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { isMissingShippingSchemaError } from '@/lib/products-compat'
 import {
   mapStorefrontProduct,

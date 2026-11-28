@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { decrementStockForOrderLines, type OrderLineJson } from '@/lib/order-stock'
 import { sendOrderConfirmedToBuyer, sendOrderConfirmedToSeller } from '@/lib/email'
 import type { PaymentResponse } from '@/lib/mercadopago'
@@ -183,7 +183,7 @@ async function fetchOrderForPostPayment(orderId: string) {
 
   if (error) {
     console.error('fetch order post payment', error)
-    return null
+    throw new Error('Could not load order for payment processing.')
   }
 
   return (order ?? null) as OrderRow | null
@@ -194,8 +194,7 @@ export async function ensureApprovedOrderNotifications(orderId: string) {
 }
 
 function isBusinessConfirmedPaymentStatus(paymentStatus?: string | null): boolean {
-  const normalized = String(paymentStatus || '').toLowerCase()
-  return normalized === 'completed' || normalized === 'pending' || normalized === 'in_process'
+  return String(paymentStatus || '').toLowerCase() === 'completed'
 }
 
 export async function ensureApprovedOrderNotificationsWithOptions(
@@ -261,22 +260,57 @@ export async function ensureApprovedOrderNotificationsWithOptions(
 }
 
 export async function applyApprovedPaymentToOrder(orderId: string, payment: PaymentResponse) {
-  const effectivePaymentStatus = payment.status === 'approved' ? 'completed' : 'pending'
+  if (payment.status !== 'approved') {
+    return { ok: false as const, changed: false as const, reason: 'payment_not_approved' as const }
+  }
+
+  const order = await fetchOrderForPostPayment(orderId)
+  if (!order) {
+    return { ok: false as const, changed: false as const, reason: 'order_not_found' as const }
+  }
+
+  const paidAmount = Number(payment.transaction_amount)
+  const expectedAmount = Math.round(Number(order.total))
+  if (
+    !Number.isSafeInteger(paidAmount) ||
+    !Number.isSafeInteger(expectedAmount) ||
+    paidAmount !== expectedAmount ||
+    (payment.currency_id && payment.currency_id !== 'CLP')
+  ) {
+    console.error('mercadopago payment amount or currency did not match order', {
+      orderId,
+      paymentId: payment.id,
+    })
+    return { ok: false as const, changed: false as const, reason: 'amount_mismatch' as const }
+  }
+
+  if (order.payment_status === 'completed') {
+    if (String(order.mercadopago_payment_id) !== String(payment.id)) {
+      return { ok: false as const, changed: false as const, reason: 'payment_id_mismatch' as const }
+    }
+    await ensureApprovedOrderNotifications(orderId)
+    return { ok: true as const, changed: false as const, order }
+  }
+
+  if (order.payment_status !== 'pending') {
+    return { ok: false as const, changed: false as const, reason: 'order_not_payable' as const }
+  }
+
   const { data: updatedRows, error: upErr } = await supabaseServer
     .from('orders')
     .update({
-      payment_status: effectivePaymentStatus,
+      payment_status: 'completed',
       order_status: 'processing',
       mercadopago_payment_id: String(payment.id),
       updated_at: new Date().toISOString(),
     })
     .eq('id', orderId)
-    .in('payment_status', ['pending', 'completed'])
-    .select('id, buyer_name, buyer_email, total, items, payment_status')
+    .eq('payment_status', 'pending')
+    .select('id, buyer_name, buyer_email, total, items, payment_status, mercadopago_payment_id')
 
   if (upErr) {
     console.error('orders update payment', upErr)
-    return { ok: false as const, changed: false as const }
+    return { ok: false as const, changed: false as const, reason: 'database_update_failed' as const }
   }
 
   const updated = updatedRows?.[0] as OrderRow | undefined
@@ -285,11 +319,21 @@ export async function applyApprovedPaymentToOrder(orderId: string, payment: Paym
       await decrementStockForOrderLines(updated.items as OrderLineJson[])
     }
     await finalizeCouponRedemptionForOrder(orderId)
+  } else {
+    const refreshedOrder = await fetchOrderForPostPayment(orderId)
+    if (
+      refreshedOrder?.payment_status === 'completed' &&
+      String(refreshedOrder.mercadopago_payment_id) === String(payment.id)
+    ) {
+      await ensureApprovedOrderNotifications(orderId)
+      return { ok: true as const, changed: false as const, order: refreshedOrder }
+    }
+    return { ok: false as const, changed: false as const, reason: 'order_not_payable' as const }
   }
 
   await ensureApprovedOrderNotifications(orderId)
 
-  return { ok: true as const, changed: Boolean(updated), order: updated }
+  return { ok: true as const, changed: true as const, order: updated }
 }
 
 export async function applyRejectedPaymentToOrder(orderId: string, paymentId: string) {

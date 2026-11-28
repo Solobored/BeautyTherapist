@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
 import { getSellerSessionFromRequest } from '@/lib/seller-session-server';
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -18,6 +19,22 @@ const MAX_VIDEO_SIZE = 250 * 1024 * 1024; // 250MB
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
 
+function hasExpectedFileSignature(buffer: Buffer, resourceType: 'image' | 'video', mimeType: string) {
+  if (resourceType === 'image') {
+    if (mimeType === 'image/jpeg') return buffer.length >= 3 && buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+    if (mimeType === 'image/png') return buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    if (mimeType === 'image/webp') {
+      return buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+    }
+    return false;
+  }
+
+  if (mimeType === 'video/webm') {
+    return buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+  }
+  return buffer.length >= 12 && buffer.toString('ascii', 4, 8) === 'ftyp';
+}
+
 function uploadFolder(resourceType: 'image' | 'video', requestedFolder: FormDataEntryValue | null) {
   const fallback = resourceType === 'video' ? 'beauty-therapy/seller-videos' : 'beauty-therapy/uploads';
   const requested = String(requestedFolder ?? '').trim();
@@ -33,18 +50,31 @@ function uploadFolder(resourceType: 'image' | 'video', requestedFolder: FormData
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
+    const ipLimit = await checkDistributedRateLimit(`upload-ip:${clientIp(request)}`, 10, 60_000)
+    if (!ipLimit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas subidas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } },
+      )
+    }
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > MAX_VIDEO_SIZE + 131_072) {
+      return NextResponse.json({ error: 'La solicitud supera el tamaño máximo permitido.' }, { status: 413 })
+    }
+
     const session = await getSellerSessionFromRequest(request);
     if (!session) {
       return NextResponse.json({ error: 'Sesión de vendedor no válida.' }, { status: 401 });
     }
 
     const formData = await request.formData();
-    const file = formData.get('file') as File;
+    const file = formData.get('file');
     const webpOnly = formData.get('webpOnly') === 'true';
     const resourceType = formData.get('resourceType') === 'video' ? 'video' : 'image';
     const folder = uploadFolder(resourceType, formData.get('folder'));
 
-    if (!file) {
+    if (!(file instanceof File)) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
@@ -90,6 +120,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // Convert file to buffer
     const buffer = await file.arrayBuffer();
+    const fileBuffer = Buffer.from(buffer)
+    if (!hasExpectedFileSignature(fileBuffer, resourceType, file.type)) {
+      return NextResponse.json({ error: 'El contenido del archivo no coincide con su formato declarado.' }, { status: 400 })
+    }
+
+    const sellerLimit = await checkDistributedRateLimit(
+      `seller-upload:${session.brandId}:${resourceType}`,
+      resourceType === 'video' ? 6 : 40,
+      60 * 60_000,
+    )
+    if (!sellerLimit.ok) {
+      return NextResponse.json(
+        { error: 'Se alcanzó el límite de subidas por hora.' },
+        { status: 429, headers: { 'Retry-After': String(sellerLimit.retryAfterSeconds) } },
+      )
+    }
+
     const uint8Array = new Uint8Array(buffer);
 
     const uploadOptions =
@@ -176,7 +223,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     console.error('Upload error:', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Internal server error' },
+      { error: 'No se pudo procesar la subida.' },
       { status: 500 }
     );
   }

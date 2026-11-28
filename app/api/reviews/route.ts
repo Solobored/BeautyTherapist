@@ -1,16 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
   try {
+    const limit = await checkDistributedRateLimit(`reviews-read:${clientIp(request)}`, 60, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
     const { searchParams } = new URL(request.url)
     const productId = searchParams.get('productId')?.trim()
 
-    if (!productId) {
-      return NextResponse.json({ error: 'productId es obligatorio' }, { status: 400 })
+    if (!productId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productId)) {
+      return NextResponse.json({ error: 'productId inválido.' }, { status: 400 })
     }
 
     const { data, error } = await supabaseServer
@@ -36,9 +45,11 @@ export async function GET(request: NextRequest) {
       )
       .eq('product_id', productId)
       .order('created_at', { ascending: false })
+      .limit(100)
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
+      console.error('reviews query failed', error)
+      return NextResponse.json({ error: 'No se pudieron cargar las reseñas.' }, { status: 503 })
     }
 
     const reviews = (data ?? []).map((row) => {
@@ -87,20 +98,52 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as {
-      productId?: string
-      reviewerName?: string
-      rating?: number
-      title?: string
-      content?: string
-      referencedProductId?: string | null
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 8192) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
     }
 
-    const productId = body.productId?.trim()
-    const reviewerName = body.reviewerName?.trim()
-    const content = body.content?.trim()
+    const limit = await checkDistributedRateLimit(`reviews-write:${clientIp(request)}`, 5, 60 * 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas reseñas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
 
-    if (!productId || !reviewerName || !content || !body.rating) {
+    let body: {
+      productId?: unknown
+      reviewerName?: unknown
+      rating?: unknown
+      title?: unknown
+      content?: unknown
+      referencedProductId?: unknown
+    }
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+
+    const productId = typeof body.productId === 'string' ? body.productId.trim() : ''
+    const reviewerName = typeof body.reviewerName === 'string' ? body.reviewerName.trim() : ''
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const content = typeof body.content === 'string' ? body.content.trim() : ''
+    const referencedProductId = typeof body.referencedProductId === 'string' ? body.referencedProductId.trim() : ''
+
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productId) ||
+      reviewerName.length < 2 ||
+      reviewerName.length > 80 ||
+      content.length < 5 ||
+      content.length > 2000 ||
+      title.length > 120 ||
+      typeof body.rating !== 'number' ||
+      !Number.isInteger(body.rating) ||
+      Number(body.rating) < 1 ||
+      Number(body.rating) > 5 ||
+      (referencedProductId !== '' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(referencedProductId))
+    ) {
       return NextResponse.json({ error: 'Faltan datos obligatorios' }, { status: 400 })
     }
 
@@ -119,15 +162,16 @@ export async function POST(request: NextRequest) {
       brand_id: product.brand_id,
       reviewer_name: reviewerName,
       rating: Math.max(1, Math.min(5, Math.round(body.rating))),
-      title: body.title?.trim() || null,
+      title: title || null,
       content,
-      referenced_product_id: body.referencedProductId?.trim() || null,
+      referenced_product_id: referencedProductId || null,
       verified_purchase: false,
       helpful_count: 0,
     })
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
+      console.error('reviews insert failed', error)
+      return NextResponse.json({ error: 'No se pudo guardar la reseña.' }, { status: 500 })
     }
 
     return NextResponse.json({ ok: true })

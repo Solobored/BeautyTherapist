@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import {
   buildSkinProfileText,
   getAnalysisTagSlugs,
@@ -10,6 +10,7 @@ import {
   scoreSkinTagMatches,
 } from '@/lib/skin-analysis'
 import { mapDbProductToProduct } from '@/lib/seller-product-map'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -37,6 +38,14 @@ function normalizeBlogPostRow(post: Record<string, unknown>) {
 
 export async function GET(request: NextRequest) {
   try {
+    const limit = await checkDistributedRateLimit(`skin-recommendations:${clientIp(request)}`, 20, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
     const analysisId = request.nextUrl.searchParams.get('analysisId')
     const sessionToken = request.nextUrl.searchParams.get('sessionToken') ?? request.headers.get('x-skin-session')
     if (!analysisId || !isSkinSessionToken(sessionToken)) {
@@ -45,7 +54,7 @@ export async function GET(request: NextRequest) {
 
     const { data: analysis, error: analysisError } = await supabaseServer
       .from('skin_analyses')
-      .select('id, skin_type, concerns, goals, notes, source, report_file_url, ai_observations, user_id, expires_at')
+      .select('id, skin_type, concerns, goals, notes, source, ai_observations, user_id, expires_at')
       .eq('id', analysisId)
       .eq('session_token', sessionToken)
       .maybeSingle()
@@ -99,7 +108,6 @@ export async function GET(request: NextRequest) {
         mode: 'review-with-specialist',
         analysis: {
           id: analysis.id,
-          reportFileUrl: analysis.report_file_url,
           aiObservations: analysis.ai_observations,
         },
         products: (data ?? []).map((row) => mapDbProductToProduct(row as Parameters<typeof mapDbProductToProduct>[0])),

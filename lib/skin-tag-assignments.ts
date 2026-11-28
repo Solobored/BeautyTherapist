@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 
 export async function validateSkinTagIds(value: unknown): Promise<string[] | null> {
   if (!Array.isArray(value) || value.some((id) => typeof id !== 'string')) return null

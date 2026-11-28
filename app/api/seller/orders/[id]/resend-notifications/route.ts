@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { getSellerSessionFromRequest } from '@/lib/seller-session-server'
 import { ensureApprovedOrderNotificationsWithOptions } from '@/lib/order-payment'
 

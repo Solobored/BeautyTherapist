@@ -49,9 +49,6 @@ export const metadata: Metadata = {
       ? { 'msvalidate.01': process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION }
       : undefined,
   },
-  alternates: {
-    canonical: '/',
-  },
   icons: {
     icon: [
       {

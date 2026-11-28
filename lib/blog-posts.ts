@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { blogPosts as fallbackBlogPosts } from '@/lib/data'
 
 export type BlogImage = {

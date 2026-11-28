@@ -5,6 +5,7 @@ import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
 import { Button } from '@/components/ui/button'
 import { fetchPublicBlogPosts } from '@/lib/blog-posts'
+import { jsonLd } from '@/lib/seo'
 import { toAbsoluteUrl } from '@/lib/site-url'
 
 export const metadata = {
@@ -66,7 +67,7 @@ export default async function BlogPage() {
       <main className="flex-1 bg-background">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(blogSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(blogSchema) }}
         />
         <div className="container mx-auto px-4 py-8 md:py-12">
           <div className="mb-12 text-center">

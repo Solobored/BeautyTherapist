@@ -9,6 +9,7 @@ import { Footer } from '@/components/footer'
 import { Button } from '@/components/ui/button'
 import { useLanguage } from '@/contexts/language-context'
 import { useCart } from '@/contexts/cart-context'
+import { getBuyerOrderAccessToken } from '@/lib/order-access-client'
 
 function OrderConfirmationContent() {
   const { t } = useLanguage()
@@ -24,6 +25,14 @@ function OrderConfirmationContent() {
     let cancelled = false
 
     const confirm = async () => {
+      const orderAccessToken = getBuyerOrderAccessToken(orderNumber)
+      if (!orderAccessToken) {
+        setStatusText('No pudimos verificar el acceso a este pedido.')
+        setMailText('Si ya pagaste, contacta a la tienda indicando tu código de pedido.')
+        setShipText('No compartas este código públicamente.')
+        return
+      }
+
       try {
         for (let attempt = 0; attempt < 4; attempt += 1) {
           const res = await fetch('/api/checkout/confirm', {
@@ -32,6 +41,7 @@ function OrderConfirmationContent() {
             body: JSON.stringify({
               orderId: orderNumber,
               paymentId: paymentId || undefined,
+              orderAccessToken,
             }),
           })
           const data = await res.json().catch(() => ({}))

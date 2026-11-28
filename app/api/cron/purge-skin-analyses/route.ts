@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { v2 as cloudinary } from 'cloudinary'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -29,8 +29,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'No se pudieron cargar análisis vencidos' }, { status: 500 })
   }
 
+  const privateReportPaths = (expired ?? [])
+    .map((analysis) => analysis.report_file_public_id)
+    .filter((path): path is string => typeof path === 'string' && /^[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/i.test(path))
+  if (privateReportPaths.length > 0) {
+    const { error: storageError } = await supabaseServer.storage
+      .from('skin-analysis-reports')
+      .remove(privateReportPaths)
+    if (storageError) {
+      console.error('purge private skin reports failed', storageError)
+      return NextResponse.json({ error: 'No se pudieron eliminar archivos de informes vencidos' }, { status: 503 })
+    }
+  }
+
   for (const analysis of expired ?? []) {
-    if (!analysis.report_file_public_id) continue
+    if (
+      !analysis.report_file_public_id ||
+      /^[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/i.test(analysis.report_file_public_id)
+    ) continue
     const result = await cloudinary.uploader.destroy(analysis.report_file_public_id, {
       resource_type: analysis.report_file_type === 'pdf' ? 'raw' : 'image',
     })

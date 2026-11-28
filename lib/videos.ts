@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import type { VideoItem } from '@/lib/video-types'
 
 type FetchPublicVideosOptions = {

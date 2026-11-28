@@ -1,18 +1,43 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { validateCouponForCheckout } from '@/lib/coupons'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json().catch(() => ({}))) as {
+    const limit = await checkDistributedRateLimit(`coupon-validate:${clientIp(request)}`, 20, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 32_768) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
+    }
+
+    const rawBody = await request.json().catch(() => null)
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+
+    const body = rawBody as {
       code?: string
       subtotal?: number
       shippingCost?: number
       buyerEmail?: string
-      userId?: string | null
-      items?: Array<{ productId?: string }>
+      items?: unknown[]
+    }
+    if (!Array.isArray(body.items ?? []) || (body.items?.length ?? 0) > 100) {
+      return NextResponse.json({ error: 'Lista de productos inválida.' }, { status: 400 })
+    }
+    const items = (body.items ?? []) as unknown[]
+    if (items.some((item) => !item || typeof item !== 'object' || Array.isArray(item) || typeof (item as { productId?: unknown }).productId !== 'string')) {
+      return NextResponse.json({ error: 'Lista de productos inválida.' }, { status: 400 })
     }
 
     const result = await validateCouponForCheckout({
@@ -20,8 +45,8 @@ export async function POST(request: NextRequest) {
       subtotal: Number(body.subtotal ?? 0),
       shippingCost: Number(body.shippingCost ?? 0),
       buyerEmail: body.buyerEmail ?? '',
-      userId: body.userId ?? null,
-      productIds: (body.items ?? []).map((item) => String(item.productId ?? '')).filter(Boolean),
+      userId: null,
+      productIds: items.map((item) => (item as { productId: string }).productId).filter(Boolean),
     })
 
     if (!result.ok) {

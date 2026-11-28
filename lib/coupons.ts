@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 
 export type CouponBenefitType = 'percentage' | 'fixed' | 'free_shipping'
 export type CouponRedemptionStatus = 'reserved' | 'used' | 'released'

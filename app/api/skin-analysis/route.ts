@@ -8,14 +8,28 @@ import {
   SKIN_TYPES,
 } from '@/lib/skin-analysis'
 import type { SkinType } from '@/types/skin-analysis'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 export async function POST(request: NextRequest) {
   try {
+    const limit = await checkDistributedRateLimit(`skin-analysis-save:${clientIp(request)}`, 20, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas solicitudes. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 32_768) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
+    }
+
     const body = await request.json().catch(() => null)
-    if (!body || typeof body !== 'object') {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Solicitud inválida' }, { status: 400 })
     }
 

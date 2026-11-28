@@ -1,9 +1,16 @@
+import type { Metadata } from 'next'
 import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
 import { HeroSection } from '@/components/home/hero-section'
 import { FeaturedProducts } from '@/components/home/featured-products'
 import { MarketplaceCategoryRail } from '@/components/home/marketplace-category-rail'
 import { Testimonials } from '@/components/home/testimonials'
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: '/',
+  },
+}
 
 export default async function HomePage() {
   return (

@@ -122,6 +122,15 @@ Use this checklist to verify everything is ready before deploying to production.
 - [ ] CSRF tokens implemented
 - [ ] No hardcoded credentials
 
+### Security rollout gates
+
+- [ ] Rotate every credential that was previously committed before deploying; update provider settings and production environment variables without placing the new values in Git.
+- [ ] Apply `supabase/migrations/20261102000000_security_hardening.sql` before deploying the application code.
+- [ ] Verify the `consume_rate_limit_bucket` RPC is executable only by `service_role`, and confirm `skin-analysis-reports` is private.
+- [ ] Remove older public skin-analysis reports from Cloudinary; the new private bucket does not change the visibility of files uploaded previously.
+- [ ] Rewrite affected Git history only after credential rotation; coordinate the force-push and require existing clones to be recreated or cleaned.
+- [ ] Review production RLS, storage policies, environment variables, and payment-provider webhook configuration after deployment.
+
 ## ✅ Performance
 
 - [ ] Page load time < 3 seconds

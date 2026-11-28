@@ -1,3 +1,5 @@
+import crypto from 'node:crypto'
+
 describe('Mercado Pago split payment helpers', () => {
   beforeEach(() => {
     jest.resetAllMocks()
@@ -43,5 +45,20 @@ describe('Mercado Pago split payment helpers', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [, options] = fetchMock.mock.calls[0]
     expect(options.headers.Authorization).toBe('Bearer seller-access-token')
+  })
+
+  it('verifies the signed webhook manifest and rejects modified signatures', () => {
+    const secret = 'test-webhook-secret'
+    const paymentId = '123456789'
+    const requestId = 'request-123'
+    const timestamp = '1730000000'
+    process.env.MERCADOPAGO_WEBHOOK_SECRET = secret
+    jest.resetModules()
+    const { verifyWebhookSignature } = require('@/lib/mercadopago')
+    const manifest = `id:${paymentId};request-id:${requestId};ts:${timestamp};`
+    const signature = crypto.createHmac('sha256', secret).update(manifest).digest('hex')
+
+    expect(verifyWebhookSignature(paymentId, `ts=${timestamp},v1=${signature}`, requestId)).toBe(true)
+    expect(verifyWebhookSignature(paymentId, `ts=${timestamp},v1=${'0'.repeat(64)}`, requestId)).toBe(false)
   })
 })

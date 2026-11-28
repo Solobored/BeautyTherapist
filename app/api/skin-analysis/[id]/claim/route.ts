@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { isSkinSessionToken } from '@/lib/skin-analysis'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -9,6 +10,19 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
+  try {
+    const limit = await checkDistributedRateLimit(`skin-analysis-claim:${clientIp(request)}`, 10, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas solicitudes. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+  } catch (error) {
+    console.error('skin-analysis claim rate limit unavailable', error)
+    return NextResponse.json({ error: 'El servicio no está disponible.' }, { status: 503 })
+  }
+
   const accessToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim()
   if (!accessToken) {
     return NextResponse.json({ error: 'Inicia sesión para guardar este análisis' }, { status: 401 })

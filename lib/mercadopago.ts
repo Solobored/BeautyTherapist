@@ -48,6 +48,8 @@ export type PaymentResponse = {
   status: 'approved' | 'pending' | 'rejected' | 'cancelled' | 'in_process';
   status_detail?: string;
   external_reference?: string;
+  transaction_amount?: number;
+  currency_id?: string;
   metadata?: {
     order_id?: string;
     buyer_email?: string;
@@ -100,8 +102,7 @@ export async function createPreference(payload: PreferencePayload): Promise<Pref
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Mercado Pago preference error: ${res.status} ${text}`);
+    throw new Error(`Mercado Pago preference request failed with status ${res.status}.`);
   }
 
   return res.json();
@@ -118,8 +119,7 @@ export async function createRefund(paymentId: string, amount?: number, sellerAcc
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Mercado Pago refund error: ${res.status} ${text}`);
+    throw new Error(`Mercado Pago refund request failed with status ${res.status}.`);
   }
 
   return res.json();
@@ -131,8 +131,7 @@ export async function getPayment(paymentId: string, accessToken?: string): Promi
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Mercado Pago payment fetch error: ${res.status} ${text}`);
+    throw new Error(`Mercado Pago payment lookup failed with status ${res.status}.`);
   }
 
   return res.json();
@@ -153,8 +152,7 @@ export async function searchLatestPaymentByExternalReference(
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Mercado Pago payment search error: ${res.status} ${text}`);
+    throw new Error(`Mercado Pago payment search failed with status ${res.status}.`);
   }
 
   const data = (await res.json()) as PaymentSearchResponse;
@@ -168,25 +166,28 @@ export async function searchLatestPaymentByExternalReference(
  * @param requestId Header "x-request-id"
  */
 export function verifyWebhookSignature(
-  rawBody: string,
+  paymentId: string,
   signatureHeader: string | null,
   requestId: string | null
 ): boolean {
-  if (!mpWebhookSecret || !signatureHeader || !requestId) return false;
+  if (!mpWebhookSecret || !paymentId || !signatureHeader || !requestId) return false;
 
-  const parts = Object.fromEntries(
-    signatureHeader.split(',').map((p) => {
-      const [k, v] = p.trim().split('=');
-      return [k, v];
-    })
-  );
+  const parts = new Map(
+    signatureHeader.split(',').map((part) => {
+      const separator = part.indexOf('=')
+      return separator < 0
+        ? ['', '']
+        : [part.slice(0, separator).trim(), part.slice(separator + 1).trim()]
+    }),
+  )
 
-  const ts = parts['ts'];
-  const v1 = parts['v1'];
+  const ts = parts.get('ts')
+  const v1 = parts.get('v1')
 
-  if (!ts || !v1) return false;
+  if (!ts || !/^\d+$/.test(ts) || !v1 || !/^[0-9a-f]{64}$/i.test(v1)) return false
 
-  const data = `${requestId}:${ts}:${rawBody}`;
-  const expected = crypto.createHmac('sha256', mpWebhookSecret).update(data).digest('hex');
-  return expected === v1;
+  const manifest = `id:${paymentId.toLowerCase()};request-id:${requestId};ts:${ts};`
+  const expected = crypto.createHmac('sha256', mpWebhookSecret).update(manifest).digest()
+  const received = Buffer.from(v1, 'hex')
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received)
 }

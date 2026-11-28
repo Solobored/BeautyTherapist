@@ -1,4 +1,6 @@
-jest.mock('@/lib/supabase', () => ({
+/** @jest-environment node */
+
+jest.mock('@/lib/supabase-server', () => ({
   supabaseServer: {
     from: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
@@ -12,6 +14,27 @@ jest.mock('@/lib/supabase', () => ({
   },
 }))
 
+jest.mock('@/lib/rate-limit-ip', () => ({
+  checkDistributedRateLimit: jest.fn().mockResolvedValue({ ok: true }),
+  clientIp: jest.fn().mockReturnValue('127.0.0.1'),
+}))
+
+jest.mock('@/lib/shipping-checkout-server', () => ({
+  resolveServerShippingClp: jest.fn().mockResolvedValue({ ok: true, clp: 0 }),
+}))
+
+jest.mock('@/lib/mp-public-url', () => ({
+  assertMercadoPagoBackUrls: jest.fn(),
+  buildMercadoPagoCheckoutUrls: jest.fn((orderId: string) => ({
+    success: `https://beautyandtherapy.com/order-confirmation?order=${orderId}`,
+    failure: `https://beautyandtherapy.com/checkout?order=${orderId}&status=failure`,
+    pending: `https://beautyandtherapy.com/checkout?order=${orderId}&status=pending`,
+    notification: 'https://beautyandtherapy.com/api/webhooks/mercadopago',
+  })),
+  mercadoPagoAllowsAutoReturn: jest.fn().mockReturnValue(true),
+  resolveMercadoPagoRuntimeMode: jest.fn().mockReturnValue('production'),
+}))
+
 jest.mock('@/lib/mercadopago', () => ({
   createPreference: jest.fn(),
 }))
@@ -22,14 +45,14 @@ jest.mock('@/lib/mercadopago-oauth', () => ({
 
 describe('checkout split payments behaviour', () => {
   beforeEach(() => {
-    jest.resetAllMocks()
+    jest.clearAllMocks()
     process.env.MERCADOPAGO_ACCESS_TOKEN = 'test-access-token'
     process.env.MARKETPLACE_COMMISSION_RATE = '0.005'
   })
 
   it('blocks mixed-brand carts before creating a preference', async () => {
     const { POST } = require('@/app/api/checkout/route')
-    const { supabaseServer } = require('@/lib/supabase')
+    const { supabaseServer } = require('@/lib/supabase-server')
     const { createPreference } = require('@/lib/mercadopago')
     const { getValidSellerAccessToken } = require('@/lib/mercadopago-oauth')
 
@@ -38,7 +61,13 @@ describe('checkout split payments behaviour', () => {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({ data: { stock: 10 }, error: null }),
-      in: jest.fn().mockResolvedValue({ data: [{ id: 'prod-1', brand_id: 'brand-1' }, { id: 'prod-2', brand_id: 'brand-2' }], error: null }),
+      in: jest.fn().mockResolvedValue({
+        data: [
+          { id: '11111111-1111-4111-8111-111111111111', brand_id: 'brand-1', name_es: 'Producto 1', price: 1000, stock: 10, status: 'active' },
+          { id: '22222222-2222-4222-8222-222222222222', brand_id: 'brand-2', name_es: 'Producto 2', price: 1000, stock: 10, status: 'active' },
+        ],
+        error: null,
+      }),
       insert: jest.fn().mockReturnThis(),
       update: jest.fn().mockReturnThis(),
       maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
@@ -49,17 +78,14 @@ describe('checkout split payments behaviour', () => {
     const response = await POST({
       json: async () => ({
         items: [
-          { productId: 'prod-1', productName: 'Producto 1', productImage: '', quantity: 1, price: 1000 },
-          { productId: 'prod-2', productName: 'Producto 2', productImage: '', quantity: 1, price: 1000 },
+          { productId: '11111111-1111-4111-8111-111111111111', quantity: 1 },
+          { productId: '22222222-2222-4222-8222-222222222222', quantity: 1 },
         ],
         buyerEmail: 'buyer@test.com',
         buyerName: 'Buyer',
         buyerPhone: '123',
-        shippingAddress: { street: 'x', city: 'y', state: 'z', zip: '0000', country: 'CL' },
-        subtotal: 2000,
-        shippingCost: 0,
-        discount: 0,
-        total: 2000,
+        shippingAddress: { street: 'x', city: 'y', state: 'z', zip: '0000', country: 'USA' },
+        shippingKind: 'international',
       }),
       headers: new Headers(),
     })
@@ -67,5 +93,105 @@ describe('checkout split payments behaviour', () => {
     expect(response.status).toBe(400)
     expect(createPreference).not.toHaveBeenCalled()
     expect(getValidSellerAccessToken).not.toHaveBeenCalled()
+  })
+
+  it('uses database prices and product data instead of client-supplied values', async () => {
+    const { POST } = require('@/app/api/checkout/route')
+    const { supabaseServer } = require('@/lib/supabase-server')
+    const { createPreference } = require('@/lib/mercadopago')
+    const { getValidSellerAccessToken } = require('@/lib/mercadopago-oauth')
+    const productId = '11111111-1111-4111-8111-111111111111'
+    const orderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const insertedOrder: Record<string, unknown> = {}
+
+    supabaseServer.from.mockImplementation((table: string) => {
+      if (table === 'products') {
+        return {
+          select: jest.fn().mockReturnThis(),
+          in: jest.fn().mockResolvedValue({
+            data: [{
+              id: productId,
+              brand_id: 'brand-1',
+              name_es: 'Nombre real',
+              name_en: 'Real name',
+              price: 1200,
+              stock: 5,
+              status: 'active',
+            }],
+            error: null,
+          }),
+        }
+      }
+
+      if (table === 'product_images') {
+        return {
+          select: jest.fn().mockReturnThis(),
+          in: jest.fn().mockResolvedValue({
+            data: [{ product_id: productId, url: 'https://beautyandtherapy.com/product.jpg', is_primary: true, position: 0 }],
+            error: null,
+          }),
+        }
+      }
+
+      return {
+        insert: jest.fn((value: Record<string, unknown>) => {
+          Object.assign(insertedOrder, value)
+          return {
+            select: jest.fn().mockReturnThis(),
+            single: jest.fn().mockResolvedValue({ data: { id: orderId }, error: null }),
+          }
+        }),
+        update: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockResolvedValue({ error: null }),
+      }
+    })
+
+    getValidSellerAccessToken.mockResolvedValue('seller-token')
+    createPreference.mockResolvedValue({
+      id: 'pref_test',
+      init_point: 'https://mercadopago.test/pay',
+    })
+
+    const response = await POST({
+      headers: new Headers(),
+      json: async () => ({
+        items: [{
+          productId,
+          productName: 'Producto manipulado',
+          productImage: 'https://attacker.invalid/image.jpg',
+          quantity: 1,
+          price: 1,
+        }],
+        buyerEmail: 'buyer@test.com',
+        buyerName: 'Buyer',
+        buyerPhone: '123',
+        shippingAddress: { street: 'Calle', city: 'Santiago', state: 'RM', zip: '0000', country: 'USA' },
+        shippingKind: 'international',
+        subtotal: 1,
+        shippingCost: 0,
+        discount: 0,
+        total: 1,
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(insertedOrder).toMatchObject({
+      subtotal: 1200,
+      shipping_cost: 0,
+      discount: 0,
+      total: 1200,
+      items: [{
+        product_id: productId,
+        product_name: 'Nombre real',
+        product_image: 'https://beautyandtherapy.com/product.jpg',
+        price: 1200,
+        quantity: 1,
+      }],
+    })
+    expect(insertedOrder).not.toHaveProperty('user_id', 'buyer-123')
+    expect(createPreference).toHaveBeenCalledWith(expect.objectContaining({
+      items: [expect.objectContaining({ title: 'Nombre real', unit_price: 1200 })],
+    }))
+    expect(await response.json()).toMatchObject({ orderId, orderAccessToken: expect.any(String) })
   })
 })

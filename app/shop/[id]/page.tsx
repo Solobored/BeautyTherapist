@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { ProductDetailClient } from '@/components/product-detail-client'
 import { getProductReviewsForSchema } from '@/lib/reviews'
-import { buildMerchantReturnPolicy, buildOfferShippingDetails } from '@/lib/seo'
+import { buildMerchantReturnPolicy, buildOfferShippingDetails, jsonLd } from '@/lib/seo'
 import { getActiveProductById, getAllActiveProducts, getRelatedActiveProducts } from '@/lib/storefront-products'
 import { toAbsoluteUrl } from '@/lib/site-url'
 
@@ -136,7 +136,7 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }}
+        dangerouslySetInnerHTML={{ __html: jsonLd(productSchema) }}
       />
       <ProductDetailClient product={product} relatedProducts={relatedProducts} />
     </>

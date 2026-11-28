@@ -7,6 +7,7 @@ import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
 import { Button } from '@/components/ui/button'
 import { fetchPublicBlogPostBySlug, fetchPublicBlogPosts } from '@/lib/blog-posts'
+import { jsonLd } from '@/lib/seo'
 import { toAbsoluteUrl } from '@/lib/site-url'
 
 type BlogArticlePageProps = {
@@ -110,7 +111,7 @@ export default async function BlogArticlePage({ params }: BlogArticlePageProps) 
       <main className="flex-1 bg-background">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }}
         />
         <div className="relative h-64 bg-muted md:h-96">
           <Image src={gallery[0]?.url ?? '/placeholder.jpg'} alt={post.title} fill className="object-cover" priority />

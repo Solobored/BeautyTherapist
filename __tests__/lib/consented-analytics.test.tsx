@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom'
 import { act, render, screen } from '@testing-library/react'
 import { ConsentedAnalytics } from '@/components/consented-analytics'
 import {

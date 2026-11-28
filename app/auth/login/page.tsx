@@ -11,6 +11,18 @@ import { Label } from '@/components/ui/label'
 import { useLanguage } from '@/contexts/language-context'
 import { useAuth } from '@/contexts/auth-context'
 
+function safeReturnUrl(value: string | null) {
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return null
+
+  try {
+    const target = new URL(value, window.location.origin)
+    if (target.origin !== window.location.origin) return null
+    return `${target.pathname}${target.search}${target.hash}`
+  } catch {
+    return null
+  }
+}
+
 function LoginContent() {
   const { language } = useLanguage()
   const { login } = useAuth()
@@ -32,7 +44,7 @@ function LoginContent() {
     try {
       const result = await login(email, password)
       if (result.success) {
-        router.push(returnUrl || result.redirectTo)
+        router.push(safeReturnUrl(returnUrl) || result.redirectTo)
       } else {
         setError(language === 'es' 
           ? 'Correo o contrasena incorrectos' 

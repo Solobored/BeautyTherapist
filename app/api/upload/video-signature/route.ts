@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { v2 as cloudinary } from 'cloudinary'
 import { getSellerSessionFromRequest } from '@/lib/seller-session-server'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -13,9 +14,25 @@ cloudinary.config({
 
 export async function POST(request: NextRequest) {
   try {
+    const limit = await checkDistributedRateLimit(`video-upload-signature:${clientIp(request)}`, 5, 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas solicitudes. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
     const session = await getSellerSessionFromRequest(request)
     if (!session) {
       return NextResponse.json({ error: 'Sesion de vendedor no valida.' }, { status: 401 })
+    }
+
+    const sellerLimit = await checkDistributedRateLimit(`video-upload-signature:${session.brandId}`, 12, 60 * 60_000)
+    if (!sellerLimit.ok) {
+      return NextResponse.json(
+        { error: 'Se alcanzó el límite de firmas de subida por hora.' },
+        { status: 429, headers: { 'Retry-After': String(sellerLimit.retryAfterSeconds) } },
+      )
     }
 
     const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME

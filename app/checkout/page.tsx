@@ -18,6 +18,7 @@ import { useCart } from '@/contexts/cart-context'
 import { useAuth } from '@/contexts/auth-context'
 import Link from 'next/link'
 import { formatClp } from '@/lib/utils'
+import { getBuyerOrderAccessToken, saveBuyerOrderAccessToken } from '@/lib/order-access-client'
 import type { MapPinValue } from '@/components/checkout/AddressMapPicker'
 import { CHILE_SHIPPING_REGIONS } from '@/lib/chile-shipping'
 import { validateCommuneInRegion, getRegionForCommune, normalizeRegionCode, CHILE_REGIONS_COMMUNES } from '@/lib/chile-regions-communes'
@@ -265,10 +266,13 @@ function CheckoutContent() {
     handledReturnRef.current = orderId
     setStatusMessage('Producto no comprado, intenta de nuevo.')
 
+    const orderAccessToken = getBuyerOrderAccessToken(orderId)
+    if (!orderAccessToken) return
+
     void fetch('/api/checkout/cancel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId, status: lowered }),
+      body: JSON.stringify({ orderId, status: lowered, orderAccessToken }),
     }).catch(() => {
       // Silently ignore; this is a best-effort cancellation
     })
@@ -370,26 +374,9 @@ function CheckoutContent() {
 
     try {
       const sessionPayload = {
-        fullName: formData.fullName,
-        email: formData.email,
-        phone: formData.phone,
-        address: formData.address,
-        city: formData.city,
-        state: formData.state,
-        zip: formData.zip,
-        country: formData.country,
-        shippingKind: formData.shippingKind,
-        chileRegionCode: formData.chileRegionCode,
-        chileDeliveryChannel: formData.chileDeliveryChannel,
-        mapPin: mapPin ? { lat: mapPin.lat, lng: mapPin.lng } : null,
         couponCode: appliedCoupon?.code || couponCode || null,
         items: items.map((item) => ({
           id: item.id,
-          name: item.name,
-          nameEs: item.nameEs,
-          brand: item.brand,
-          price: item.price,
-          image: item.image,
           quantity: item.quantity,
         })),
       }
@@ -551,10 +538,7 @@ function CheckoutContent() {
       const payload = {
         items: items.map((item) => ({
           productId: item.id,
-          productName: item.name,
-          productImage: item.image,
           quantity: item.quantity,
-          price: item.price,
         })),
         buyerEmail: formData.email,
         buyerName: formData.fullName,
@@ -573,11 +557,6 @@ function CheckoutContent() {
         chileDeliveryChannel:
           formData.shippingKind === 'national' && isChile ? formData.chileDeliveryChannel : undefined,
         couponCode: appliedCoupon?.code || couponCode || undefined,
-        buyerUserId: user?.type === 'buyer' ? user.id : undefined,
-        subtotal,
-        shippingCost,
-        discount,
-        total,
       }
 
       const res = await fetch('/api/checkout', {
@@ -591,9 +570,14 @@ function CheckoutContent() {
         throw new Error(errorData.error || 'Checkout failed')
       }
 
-      const data = await res.json()
+      const data = await res.json() as {
+        initPoint?: string
+        orderId?: string
+        orderAccessToken?: string
+      }
 
-      if (data?.initPoint) {
+      if (data?.initPoint && data.orderId && data.orderAccessToken) {
+        saveBuyerOrderAccessToken(data.orderId, data.orderAccessToken)
         // Redirect to Mercado Pago hosted checkout
         window.location.href = data.initPoint
       } else {

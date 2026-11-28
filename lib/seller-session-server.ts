@@ -1,21 +1,13 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { normalizeEmail } from '@/lib/seller-identity'
 
 export const SELLER_SESSION_COOKIE_NAME = 'bt_seller_session'
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
+const SESSION_TTL_SECONDS = 60 * 60 * 8
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000
 const PASSWORD_KEY_PREFIX = 'scrypt'
 const PASSWORD_KEY_LENGTH = 64
-
-const LEGACY_SELLER_BOOTSTRAP_ACCOUNTS = [
-  {
-    id: 'f486c511-c72d-4c32-a562-af8606a448df',
-    email: 'angebae@gmail.com',
-    password: 'password123',
-  },
-] as const
 
 export type SellerSessionUser = {
   id: string
@@ -54,19 +46,19 @@ function hashToken(token: string) {
   return crypto.createHash('sha256').update(token).digest('hex')
 }
 
-export function hashSellerPassword(password: string) {
+export async function hashSellerPassword(password: string) {
   const salt = crypto.randomBytes(16).toString('hex')
-  const hash = crypto.scryptSync(password, salt, PASSWORD_KEY_LENGTH).toString('hex')
+  const hash = (await derivePasswordHash(password, salt)).toString('hex')
   return `${PASSWORD_KEY_PREFIX}$${salt}$${hash}`
 }
 
-export function verifySellerPassword(password: string, storedHash: string) {
+export async function verifySellerPassword(password: string, storedHash: string) {
   const [algorithm, salt, expectedHash] = storedHash.split('$')
   if (algorithm !== PASSWORD_KEY_PREFIX || !salt || !expectedHash) {
     return false
   }
 
-  const actualHash = crypto.scryptSync(password, salt, PASSWORD_KEY_LENGTH)
+  const actualHash = await derivePasswordHash(password, salt)
   const expectedBuffer = Buffer.from(expectedHash, 'hex')
 
   if (actualHash.length !== expectedBuffer.length) {
@@ -88,6 +80,15 @@ export function setSellerSessionCookie(response: NextResponse, token: string) {
   })
 }
 
+function derivePasswordHash(password: string, salt: string) {
+  return new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(password, salt, PASSWORD_KEY_LENGTH, (error, derivedKey) => {
+      if (error) reject(error)
+      else resolve(derivedKey)
+    })
+  })
+}
+
 export function clearSellerSessionCookie(response: NextResponse) {
   response.cookies.set({
     name: SELLER_SESSION_COOKIE_NAME,
@@ -99,50 +100,6 @@ export function clearSellerSessionCookie(response: NextResponse) {
     expires: new Date(0),
     maxAge: 0,
   })
-}
-
-export async function ensureLegacySellerCredential(email: string) {
-  const normalizedEmail = normalizeEmail(email)
-  const legacyAccount = LEGACY_SELLER_BOOTSTRAP_ACCOUNTS.find(
-    (account) => normalizeEmail(account.email) === normalizedEmail
-  )
-
-  if (!legacyAccount) {
-    return
-  }
-
-  const { data: existingCredential } = await supabaseServer
-    .from('seller_auth_credentials')
-    .select('seller_id')
-    .eq('seller_id', legacyAccount.id)
-    .maybeSingle()
-
-  if (existingCredential?.seller_id) {
-    return
-  }
-
-  const { data: profile } = await supabaseServer
-    .from('profiles')
-    .select('id, email, user_type')
-    .eq('id', legacyAccount.id)
-    .eq('user_type', 'seller')
-    .maybeSingle()
-
-  if (!profile?.id) {
-    return
-  }
-
-  await supabaseServer.from('seller_auth_credentials').upsert(
-    {
-      seller_id: profile.id,
-      email: normalizedEmail,
-      password_hash: hashSellerPassword(legacyAccount.password),
-      created_at: nowIso(),
-      updated_at: nowIso(),
-      password_updated_at: nowIso(),
-    },
-    { onConflict: 'seller_id' }
-  )
 }
 
 export async function fetchSellerUserById(

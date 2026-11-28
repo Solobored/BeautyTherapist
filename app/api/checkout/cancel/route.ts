@@ -1,19 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { releaseCouponRedemptionForOrder } from '@/lib/coupons'
+import { verifyOrderAccess } from '@/lib/order-access.server'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
   try {
-    const { orderId, status } = (await request.json().catch(() => ({}))) as {
-      orderId?: string
-      status?: string
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 4096) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
     }
 
-    if (!orderId || typeof orderId !== 'string') {
-      return NextResponse.json({ error: 'orderId es obligatorio' }, { status: 400 })
+    const limit = await checkDistributedRateLimit(`checkout-cancel:${clientIp(request)}`, 20, 10 * 60_000)
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiadas consultas. Inténtalo más tarde.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
+    let body: {
+      orderId?: string
+      status?: string
+      orderAccessToken?: string
+    }
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+    const { orderId, status, orderAccessToken } = body
+
+    if (typeof orderId !== 'string' || typeof orderAccessToken !== 'string') {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
+    }
+
+    if (!(await verifyOrderAccess(orderId, orderAccessToken))) {
+      return NextResponse.json({ error: 'No autorizado.' }, { status: 403 })
     }
 
     const { data, error } = await supabaseServer
@@ -39,7 +65,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       cancelled: Boolean(data?.id),
-      reason: status ?? 'user_returned',
+      reason: ['failure', 'pending', 'cancelled', 'canceled', 'back'].includes(status ?? '')
+        ? status
+        : 'user_returned',
     })
   } catch (e) {
     console.error('checkout/cancel', e)

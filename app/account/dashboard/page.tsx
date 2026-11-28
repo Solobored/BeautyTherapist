@@ -12,6 +12,7 @@ import { useLanguage } from '@/contexts/language-context'
 import { useAuth, type BuyerOrder } from '@/contexts/auth-context'
 import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
+import { getBuyerOrderAccessTokens } from '@/lib/order-access-client'
 
 export default function BuyerDashboardPage() {
   const { language } = useLanguage()
@@ -31,7 +32,11 @@ export default function BuyerDashboardPage() {
     let cancelled = false
     const loadOrders = async () => {
       try {
-        const res = await fetch(`/api/account/orders?email=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}`)
+        const res = await fetch('/api/account/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tokens: getBuyerOrderAccessTokens() }),
+        })
         const json = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(json.error || 'No se pudieron cargar los pedidos')
         if (!cancelled) setOrders(json.orders ?? [])

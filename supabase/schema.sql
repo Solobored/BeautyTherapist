@@ -119,6 +119,7 @@ CREATE TABLE orders (
       )
     ),
     coupon_code TEXT,
+    buyer_access_token_hash TEXT UNIQUE,
     mercadopago_preference_id TEXT,
     mercadopago_payment_id TEXT,
     mercadopago_refund_id TEXT,
@@ -260,7 +261,24 @@ ALTER TABLE blog_posts ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Users can read their own profile" ON profiles FOR
 SELECT USING (auth.uid() = id);
 CREATE POLICY "Users can update their own profile" ON profiles FOR
-UPDATE USING (auth.uid() = id);
+UPDATE USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+CREATE OR REPLACE FUNCTION public.prevent_profile_role_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL AND NEW.user_type IS DISTINCT FROM OLD.user_type THEN
+    RAISE EXCEPTION 'Profile role cannot be changed by this operation'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER prevent_profile_role_change
+  BEFORE UPDATE OF user_type ON profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_profile_role_change();
 -- Brands RLS
 CREATE POLICY "Anyone can read active brands" ON brands FOR
 SELECT USING (is_active = true);
@@ -322,16 +340,7 @@ CREATE POLICY "Users can delete their own addresses" ON addresses FOR DELETE USI
 CREATE POLICY "Users can read their own orders" ON orders FOR
 SELECT USING (
     auth.uid() = user_id
-    OR (auth.uid()::text = buyer_email)
-    OR EXISTS (
-      SELECT 1
-      FROM profiles
-      WHERE profiles.id = auth.uid()
-        AND user_type = 'seller'
-    )
   );
-CREATE POLICY "Anyone can insert orders (guests allowed)" ON orders FOR
-INSERT WITH CHECK (true);
 -- Wishlist RLS
 CREATE POLICY "Users can read their own wishlist" ON wishlist FOR
 SELECT USING (auth.uid() = user_id);
@@ -358,15 +367,7 @@ CREATE POLICY "Anyone can read approved reviews" ON product_reviews FOR
 SELECT USING (status = 'approved');
 CREATE POLICY "Users can read their own reviews" ON product_reviews FOR
 SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users can create reviews" ON product_reviews FOR
-INSERT WITH CHECK (
-    auth.uid() = user_id
-    OR user_id IS NULL
-  );
-CREATE POLICY "Users can update their own reviews" ON product_reviews FOR
-UPDATE USING (auth.uid() = user_id);
-CREATE POLICY "Users can delete their own reviews" ON product_reviews FOR DELETE USING (auth.uid() = user_id);
-GRANT SELECT ON public.profiles TO anon;
+REVOKE ALL ON public.profiles FROM anon;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -375,20 +376,12 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.profiles TO service_role;
-GRANT SELECT ON public.seller_auth_credentials TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.seller_auth_credentials TO authenticated;
+REVOKE ALL ON public.seller_auth_credentials FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.seller_auth_credentials TO service_role;
-GRANT SELECT ON public.seller_auth_sessions TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.seller_auth_sessions TO authenticated;
+REVOKE ALL ON public.seller_auth_sessions FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -420,29 +413,17 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.product_images TO service_role;
-GRANT SELECT ON public.addresses TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.addresses TO authenticated;
+REVOKE ALL ON public.addresses FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.addresses TO service_role;
-GRANT SELECT ON public.orders TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.orders TO authenticated;
+REVOKE ALL ON public.orders FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.orders TO service_role;
-GRANT SELECT ON public.order_items TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.order_items TO authenticated;
+REVOKE ALL ON public.order_items FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -456,11 +437,7 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.coupons TO service_role;
-GRANT SELECT ON public.coupon_redemptions TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.coupon_redemptions TO authenticated;
+REVOKE ALL ON public.coupon_redemptions FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -484,10 +461,7 @@ GRANT SELECT,
   UPDATE,
   DELETE ON public.blog_posts TO service_role;
 GRANT SELECT ON public.product_reviews TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.product_reviews TO authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.product_reviews FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -622,11 +596,7 @@ CREATE POLICY "Anyone can read skin tags" ON public.skin_tags FOR
 SELECT USING (true);
 CREATE POLICY "Anyone can read product skin tags" ON public.product_skin_tags FOR
 SELECT USING (true);
-GRANT SELECT ON public.skin_analyses TO anon;
-GRANT SELECT,
-  INSERT,
-  UPDATE,
-  DELETE ON public.skin_analyses TO authenticated;
+REVOKE ALL ON public.skin_analyses FROM anon, authenticated;
 GRANT SELECT,
   INSERT,
   UPDATE,
@@ -649,3 +619,59 @@ GRANT SELECT,
   INSERT,
   UPDATE,
   DELETE ON public.product_skin_tags TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.rate_limit_buckets (
+  bucket_key TEXT PRIMARY KEY CHECK (bucket_key ~ '^[0-9a-f]{64}$'),
+  hit_count INTEGER NOT NULL CHECK (hit_count > 0),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limit_buckets_expires_at
+  ON public.rate_limit_buckets (expires_at);
+ALTER TABLE public.rate_limit_buckets ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.rate_limit_buckets FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.consume_rate_limit_bucket(
+  p_key TEXT,
+  p_limit INTEGER,
+  p_window_seconds INTEGER
+)
+RETURNS TABLE (allowed BOOLEAN, retry_after_seconds INTEGER)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_hit_count INTEGER;
+  v_expires_at TIMESTAMPTZ;
+BEGIN
+  IF p_key !~ '^[0-9a-f]{64}$' OR p_limit < 1 OR p_window_seconds < 1 THEN
+    RAISE EXCEPTION 'Invalid rate limit parameters' USING ERRCODE = '22023';
+  END IF;
+
+  IF random() < 0.01 THEN
+    DELETE FROM public.rate_limit_buckets
+    WHERE expires_at <= now();
+  END IF;
+
+  INSERT INTO public.rate_limit_buckets AS current_bucket (bucket_key, hit_count, expires_at)
+  VALUES (p_key, 1, now() + make_interval(secs => p_window_seconds))
+  ON CONFLICT (bucket_key) DO UPDATE
+    SET hit_count = CASE
+          WHEN current_bucket.expires_at <= now() THEN 1
+          ELSE current_bucket.hit_count + 1
+        END,
+        expires_at = CASE
+          WHEN current_bucket.expires_at <= now() THEN now() + make_interval(secs => p_window_seconds)
+          ELSE current_bucket.expires_at
+        END
+  RETURNING hit_count, expires_at INTO v_hit_count, v_expires_at;
+
+  RETURN QUERY
+    SELECT v_hit_count <= p_limit,
+      GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_expires_at - now())))::INTEGER);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.consume_rate_limit_bucket(TEXT, INTEGER, INTEGER)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_rate_limit_bucket(TEXT, INTEGER, INTEGER)
+  TO service_role;

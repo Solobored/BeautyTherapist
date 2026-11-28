@@ -5,6 +5,7 @@ import { Navbar } from '@/components/navbar'
 import { ProductCard } from '@/components/product-card'
 import { Button } from '@/components/ui/button'
 import type { SeoLandingPage } from '@/lib/seo-landing-pages'
+import { jsonLd } from '@/lib/seo'
 import { getAllActiveProducts } from '@/lib/storefront-products'
 import { toAbsoluteUrl } from '@/lib/site-url'
 
@@ -49,11 +50,11 @@ export async function BeautyLandingPage({ page }: BeautyLandingPageProps) {
       <main className="flex-1 bg-background">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(itemListSchema) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }}
         />
 
         <section className="border-b border-border/50 bg-gradient-to-b from-secondary/60 to-background">

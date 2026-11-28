@@ -1,32 +1,40 @@
-/**
- * Rate limit simple en memoria (una instancia de Node). En serverless puede resetearse entre invocaciones;
- * sigue siendo útil contra abuso casual. Para límites estrictos usar Redis/Upstash.
- */
-const buckets = new Map<string, { count: number; resetAt: number }>()
+import crypto from 'node:crypto'
+import { supabaseServer } from '@/lib/supabase-server'
 
-export function checkRateLimit(
+export async function checkDistributedRateLimit(
   key: string,
   max: number,
-  windowMs: number
-): { ok: true } | { ok: false; retryAfterMs: number } {
-  const now = Date.now()
-  const b = buckets.get(key)
-  if (!b || now >= b.resetAt) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs })
-    return { ok: true }
+  windowMs: number,
+): Promise<{ ok: true } | { ok: false; retryAfterSeconds: number }> {
+  if (!key || !Number.isInteger(max) || max < 1 || !Number.isFinite(windowMs) || windowMs < 1000) {
+    throw new Error('Invalid rate limit configuration')
   }
-  if (b.count >= max) {
-    return { ok: false, retryAfterMs: Math.max(0, b.resetAt - now) }
+
+  const bucketKey = crypto.createHash('sha256').update(key).digest('hex')
+  const { data, error } = await supabaseServer.rpc('consume_rate_limit_bucket', {
+    p_key: bucketKey,
+    p_limit: max,
+    p_window_seconds: Math.ceil(windowMs / 1000),
+  })
+
+  if (error) {
+    throw new Error(`Rate limit service unavailable: ${error.message}`)
   }
-  b.count += 1
-  return { ok: true }
+
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row.allowed !== 'boolean') {
+    throw new Error('Rate limit service returned an invalid response')
+  }
+
+  return row.allowed
+    ? { ok: true }
+    : { ok: false, retryAfterSeconds: Math.max(1, Number(row.retry_after_seconds) || 1) }
 }
 
 export function clientIp(request: { headers: Headers }): string {
-  const xf = request.headers.get('x-forwarded-for')
-  if (xf) {
-    const first = xf.split(',')[0]?.trim()
-    if (first) return first
-  }
-  return request.headers.get('x-real-ip')?.trim() || 'unknown'
+  const trustedVercelIp = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim()
+  const realIp = request.headers.get('x-real-ip')?.trim()
+  const forwardedIp = request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim()
+  const ip = trustedVercelIp || realIp || forwardedIp
+  return ip && ip.length <= 128 ? ip : 'unknown'
 }

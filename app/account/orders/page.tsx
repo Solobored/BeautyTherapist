@@ -13,6 +13,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
 import { formatClp } from '@/lib/utils'
+import { getBuyerOrderAccessTokens } from '@/lib/order-access-client'
 import type { BuyerOrder } from '@/contexts/auth-context'
 
 export default function OrdersPage() {
@@ -35,7 +36,11 @@ export default function OrdersPage() {
     const loadOrders = async () => {
       setLoading(true)
       try {
-        const res = await fetch(`/api/account/orders?email=${encodeURIComponent(user.email)}&userId=${encodeURIComponent(user.id)}`)
+        const res = await fetch('/api/account/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tokens: getBuyerOrderAccessTokens() }),
+        })
         const json = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(json.error || 'No se pudieron cargar los pedidos')
         if (!cancelled) setOrders(json.orders ?? [])

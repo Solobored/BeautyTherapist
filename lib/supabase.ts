@@ -1,25 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
 
-// createClient throws if url or key is empty ("supabaseUrl is required"). That breaks
-// SSR and the whole app on hosts (e.g. Vercel) before env vars are set. Use placeholders
-// so the module loads; queries fail gracefully and hooks fall back to mock data.
-const supabaseUrl =
-  process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || 'https://placeholder.supabase.co';
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
 const supabaseAnonKey =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || 'placeholder-anon-key';
-const supabaseServiceRoleKey =
-  process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || 'placeholder-service-role-key';
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
 
-// Client for browser/frontend use
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error('Missing required Supabase public configuration.')
+}
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
-
-// Client for server-side operations (API routes)
-export const supabaseServer = createClient(supabaseUrl, supabaseServiceRoleKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
 
 // TypeScript type generation - these are placeholders for auto-generated types
 export type Database = {
@@ -155,6 +145,7 @@ export type Database = {
           payment_status: 'pending' | 'completed' | 'failed' | 'cancelled';
           order_status: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
           coupon_code: string | null;
+          buyer_access_token_hash?: string | null;
           mercadopago_preference_id?: string | null;
           mercadopago_payment_id?: string | null;
           mercadopago_refund_id?: string | null;

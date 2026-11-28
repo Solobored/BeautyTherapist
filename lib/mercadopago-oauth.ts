@@ -1,4 +1,4 @@
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { decryptToken, encryptToken } from '@/lib/mp-token-crypto'
 
 const MP_API_BASE = 'https://api.mercadopago.com'
@@ -43,8 +43,7 @@ export async function exchangeCodeForToken(code: string): Promise<OAuthTokenResp
   })
 
   if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Mercado Pago OAuth token error: ${res.status} ${text}`)
+    throw new Error(`Mercado Pago OAuth token request failed with status ${res.status}.`)
   }
 
   return res.json()
@@ -63,8 +62,7 @@ async function refreshSellerToken(refreshToken: string): Promise<OAuthTokenRespo
   })
 
   if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Mercado Pago OAuth refresh error: ${res.status} ${text}`)
+    throw new Error(`Mercado Pago OAuth refresh request failed with status ${res.status}.`)
   }
 
   return res.json()

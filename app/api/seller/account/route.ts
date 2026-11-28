@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { normalizeEmail } from '@/lib/seller-identity'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
 import {
   getSellerSessionFromRequest,
   hashSellerPassword,
@@ -14,6 +15,11 @@ export const dynamic = 'force-dynamic'
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export async function PUT(request: NextRequest) {
+  const contentLength = Number(request.headers.get('content-length') ?? 0)
+  if (contentLength > 4096) {
+    return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
+  }
+
   const session = await getSellerSessionFromRequest(request)
   if (!session) {
     return NextResponse.json({ error: 'Sesión de vendedor no válida.' }, { status: 401 })
@@ -26,9 +32,26 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
   }
 
-  const currentPassword = body.currentPassword?.trim() ?? ''
+  try {
+    const limit = await checkDistributedRateLimit(
+      `seller-account-change:${session.sellerId}:${clientIp(request)}`,
+      5,
+      15 * 60_000,
+    )
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: 'Demasiados intentos. Espera un momento e inténtalo de nuevo.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+  } catch (error) {
+    console.error('seller account rate limit unavailable', error)
+    return NextResponse.json({ error: 'Actualización de cuenta temporalmente no disponible.' }, { status: 503 })
+  }
+
+  const currentPassword = body.currentPassword ?? ''
   const nextEmail = body.newEmail?.trim() ? normalizeEmail(body.newEmail) : ''
-  const nextPassword = body.newPassword?.trim() ?? ''
+  const nextPassword = body.newPassword ?? ''
 
   if (!currentPassword) {
     return NextResponse.json({ error: 'Debes ingresar tu contraseña actual.' }, { status: 400 })
@@ -39,8 +62,8 @@ export async function PUT(request: NextRequest) {
   if (nextEmail && !EMAIL_PATTERN.test(nextEmail)) {
     return NextResponse.json({ error: 'Ingresa un correo válido.' }, { status: 400 })
   }
-  if (nextPassword && nextPassword.length < 8) {
-    return NextResponse.json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' }, { status: 400 })
+  if (nextPassword && (nextPassword.length < 12 || nextPassword.length > 256)) {
+    return NextResponse.json({ error: 'La nueva contraseña debe tener entre 12 y 256 caracteres.' }, { status: 400 })
   }
 
   const { data: credentials, error: credentialsError } = await supabaseServer
@@ -53,7 +76,7 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'No se encontró la cuenta del vendedor.' }, { status: 404 })
   }
 
-  if (!verifySellerPassword(currentPassword, credentials.password_hash)) {
+  if (!(await verifySellerPassword(currentPassword, credentials.password_hash))) {
     return NextResponse.json({ error: 'La contraseña actual no es correcta.' }, { status: 401 })
   }
 
@@ -96,7 +119,7 @@ export async function PUT(request: NextRequest) {
   }
 
   if (nextPassword) {
-    updatesCredentials.password_hash = hashSellerPassword(nextPassword)
+    updatesCredentials.password_hash = await hashSellerPassword(nextPassword)
     updatesCredentials.password_updated_at = new Date().toISOString()
   }
 

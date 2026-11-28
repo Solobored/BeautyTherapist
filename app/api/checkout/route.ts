@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabaseServer } from '@/lib/supabase'
+import { supabaseServer } from '@/lib/supabase-server'
 import { createPreference } from '@/lib/mercadopago'
 import { getValidSellerAccessToken } from '@/lib/mercadopago-oauth'
 import { type ShippingKind } from '@/lib/shipping'
@@ -12,7 +12,8 @@ import {
   mercadoPagoAllowsAutoReturn,
   resolveMercadoPagoRuntimeMode,
 } from '@/lib/mp-public-url'
-import { checkRateLimit, clientIp } from '@/lib/rate-limit-ip'
+import { checkDistributedRateLimit, clientIp } from '@/lib/rate-limit-ip'
+import { createOrderAccessToken } from '@/lib/order-access.server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -20,10 +21,7 @@ export const dynamic = 'force-dynamic'
 export type CheckoutRequestBody = {
   items: Array<{
     productId: string
-    productName: string
-    productImage: string
     quantity: number
-    price: number
   }>
   buyerEmail: string
   buyerName: string
@@ -43,12 +41,10 @@ export type CheckoutRequestBody = {
   /** domicilio | punto (Blue Express / retiro) */
   chileDeliveryChannel?: ChileDeliveryChannel
   couponCode?: string
-  buyerUserId?: string | null
-  subtotal: number
-  shippingCost: number
-  discount: number
-  total: number
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function mpInitPoint(pref: { init_point?: string; sandbox_init_point?: string }): string | null {
   const useSandbox = process.env.MERCADOPAGO_USE_SANDBOX === 'true'
@@ -60,12 +56,16 @@ function mpInitPoint(pref: { init_point?: string; sandbox_init_point?: string })
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = clientIp(request)
-    const rl = checkRateLimit(`checkout:${ip}`, 25, 60_000)
+    const contentLength = Number(request.headers.get('content-length') ?? 0)
+    if (contentLength > 32_768) {
+      return NextResponse.json({ error: 'Solicitud demasiado grande.' }, { status: 413 })
+    }
+
+    const rl = await checkDistributedRateLimit(`checkout:${clientIp(request)}`, 15, 10 * 60_000)
     if (!rl.ok) {
       return NextResponse.json(
         { error: 'Demasiados intentos. Espera un momento e inténtalo de nuevo.' },
-        { status: 429, headers: { 'Retry-After': String(Math.ceil(rl.retryAfterMs / 1000)) } }
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
       )
     }
 
@@ -79,32 +79,81 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const body: CheckoutRequestBody = await request.json()
-
-    if (!body.items || !body.buyerEmail || body.total == null) {
-      return NextResponse.json(
-        { error: 'Missing required fields: items, buyerEmail, or total' },
-        { status: 400 }
-      )
+    let parsedBody: unknown
+    try {
+      parsedBody = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
     }
 
-    if (body.items.length === 0) {
-      return NextResponse.json({ error: 'Cart is empty' }, { status: 400 })
+    if (!parsedBody || typeof parsedBody !== 'object') {
+      return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
     }
 
+    const body = parsedBody as CheckoutRequestBody
+    const address = body.shippingAddress
+    const email = typeof body.buyerEmail === 'string' ? body.buyerEmail.trim().toLowerCase() : ''
+    const buyerName = typeof body.buyerName === 'string' ? body.buyerName.trim() : ''
+    const buyerPhone = typeof body.buyerPhone === 'string' ? body.buyerPhone.trim() : ''
+
+    if (
+      !Array.isArray(body.items) ||
+      body.items.length < 1 ||
+      body.items.length > 30 ||
+      !EMAIL_PATTERN.test(email) ||
+      email.length > 254 ||
+      !buyerName ||
+      buyerName.length > 120 ||
+      buyerPhone.length > 40 ||
+      !address ||
+      typeof address !== 'object' ||
+      !['street', 'city', 'state', 'zip', 'country'].every((field) => {
+        const value = address[field as keyof typeof address]
+        return typeof value === 'string' && value.trim().length > 0 && value.length <= 160
+      }) ||
+      !['national', 'international'].includes(body.shippingKind ?? 'national') ||
+      (body.chileRegionCode != null && (typeof body.chileRegionCode !== 'string' || body.chileRegionCode.length > 12)) ||
+      (body.chileDeliveryChannel != null && !['punto', 'domicilio'].includes(body.chileDeliveryChannel)) ||
+      ((address.lat != null || address.lng != null) &&
+        (typeof address.lat !== 'number' ||
+          !Number.isFinite(address.lat) ||
+          Math.abs(address.lat) > 90 ||
+          typeof address.lng !== 'number' ||
+          !Number.isFinite(address.lng) ||
+          Math.abs(address.lng) > 180))
+    ) {
+      return NextResponse.json({ error: 'Revisa los datos del comprador y envío.' }, { status: 400 })
+    }
+
+    const quantities = new Map<string, number>()
+    for (const item of body.items) {
+      if (!item || !UUID_PATTERN.test(item.productId) || !Number.isInteger(item.quantity) || item.quantity < 1) {
+        return NextResponse.json({ error: 'El carrito contiene productos inválidos.' }, { status: 400 })
+      }
+      const quantity = (quantities.get(item.productId) ?? 0) + item.quantity
+      if (quantity > 50) {
+        return NextResponse.json({ error: 'La cantidad solicitada supera el límite permitido.' }, { status: 400 })
+      }
+      quantities.set(item.productId, quantity)
+    }
+
+    if (body.couponCode != null && (typeof body.couponCode !== 'string' || body.couponCode.length > 80)) {
+      return NextResponse.json({ error: 'Cupón inválido.' }, { status: 400 })
+    }
+
+    const cartItems = Array.from(quantities, ([productId, quantity]) => ({ productId, quantity }))
     const shippingKind: ShippingKind = body.shippingKind === 'international' ? 'international' : 'national'
     const chileChannel: ChileDeliveryChannel | undefined =
-      body.chileDeliveryChannel === 'punto' ? 'punto' : body.chileDeliveryChannel === 'domicilio' ? 'domicilio' : undefined
+      body.chileDeliveryChannel === 'punto' || body.chileDeliveryChannel === 'domicilio'
+        ? body.chileDeliveryChannel
+        : undefined
 
     const shippingResolved = await resolveServerShippingClp({
       shippingKind,
-      shippingAddress: body.shippingAddress,
+      shippingAddress: { country: address.country.trim() },
       chileRegionCode: body.chileRegionCode,
       chileDeliveryChannel: chileChannel,
-      cartItems: body.items.map((item) => ({
-        productId: item.productId,
-        quantity: item.quantity,
-      })),
+      cartItems,
     })
 
     if (!shippingResolved.ok) {
@@ -112,49 +161,77 @@ export async function POST(request: NextRequest) {
     }
 
     const serverShipping = shippingResolved.clp
+    const productIds = cartItems.map((item) => item.productId)
+    const { data: products, error: productsError } = await supabaseServer
+      .from('products')
+      .select('id, brand_id, name_es, name_en, price, stock, status')
+      .in('id', productIds)
 
-    if (Math.abs(Math.round(body.shippingCost) - serverShipping) > 2) {
+    if (productsError) {
+      console.error('checkout product query failed', productsError)
+      return NextResponse.json({ error: 'No se pudieron validar los productos.' }, { status: 503 })
+    }
+
+    const productById = new Map((products ?? []).map((product) => [product.id, product]))
+    if (productById.size !== productIds.length) {
+      return NextResponse.json({ error: 'Uno o más productos ya no están disponibles.' }, { status: 404 })
+    }
+
+    const checkoutItems = cartItems.map((item) => {
+      const product = productById.get(item.productId)
+      if (!product || product.status !== 'active') {
+        return null
+      }
+      if (Number(product.stock) < item.quantity) {
+        return null
+      }
+      const price = Math.round(Number(product.price))
+      if (!Number.isSafeInteger(price) || price <= 0 || price > 10_000_000) {
+        return null
+      }
+      return {
+        productId: item.productId,
+        productName: String(product.name_es || product.name_en || 'Producto').slice(0, 127),
+        productImage: '',
+        quantity: item.quantity,
+        price,
+        brandId: String(product.brand_id),
+      }
+    })
+
+    if (checkoutItems.some((item) => item === null)) {
+      return NextResponse.json({ error: 'Uno o más productos ya no están disponibles en la cantidad solicitada.' }, { status: 409 })
+    }
+
+    const validCheckoutItems = checkoutItems as NonNullable<(typeof checkoutItems)[number]>[]
+    const brandIds = Array.from(new Set(validCheckoutItems.map((item) => item.brandId)))
+    if (brandIds.length !== 1) {
       return NextResponse.json(
-        {
-          error: 'El costo de envío no coincide. Vuelve al checkout y actualiza la página.',
-          expectedShippingClp: serverShipping,
-        },
+        { error: 'Por ahora no es posible pagar en un solo pedido productos de más de una tienda.' },
         { status: 400 }
       )
     }
 
-    const roundedSubtotal = body.items.reduce(
-      (sum, i) => sum + Math.round(i.price) * i.quantity,
-      0
-    )
-    const discount = Math.round(body.discount)
-    const expectedTotal = roundedSubtotal + serverShipping - discount
-    if (Math.abs(Math.round(body.total) - expectedTotal) > 2) {
-      return NextResponse.json(
-        { error: 'El total no coincide con los ítems, envío y descuento.' },
-        { status: 400 }
-      )
+    const { data: productImages, error: imagesError } = await supabaseServer
+      .from('product_images')
+      .select('product_id, url, is_primary, position')
+      .in('product_id', productIds)
+
+    if (imagesError) {
+      console.error('checkout product image query failed', imagesError)
+      return NextResponse.json({ error: 'No se pudieron validar las imágenes del producto.' }, { status: 503 })
     }
 
-    for (const item of body.items) {
-      const { data: product, error: productError } = await supabaseServer
-        .from('products')
-        .select('stock')
-        .eq('id', item.productId)
-        .single()
+    for (const item of validCheckoutItems) {
+      const image = (productImages ?? [])
+        .filter((row) => row.product_id === item.productId)
+        .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || (a.position ?? 0) - (b.position ?? 0))[0]
+      item.productImage = typeof image?.url === 'string' ? image.url : ''
+    }
 
-      if (productError || !product) {
-        return NextResponse.json({ error: `Product ${item.productId} not found` }, { status: 404 })
-      }
-
-      if (product.stock < item.quantity) {
-        return NextResponse.json(
-          {
-            error: `Insufficient stock for product ${item.productName}. Available: ${product.stock}`,
-          },
-          { status: 400 }
-        )
-      }
+    const serverSubtotal = validCheckoutItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
+    if (!Number.isSafeInteger(serverSubtotal) || serverSubtotal > 99_999_999) {
+      return NextResponse.json({ error: 'El total del carrito supera el máximo permitido.' }, { status: 400 })
     }
 
     let validatedCoupon:
@@ -164,29 +241,32 @@ export async function POST(request: NextRequest) {
     if (body.couponCode) {
       validatedCoupon = await validateCouponForCheckout({
         code: body.couponCode,
-        subtotal: body.subtotal,
+        subtotal: serverSubtotal,
         shippingCost: serverShipping,
-        buyerEmail: body.buyerEmail,
-        userId: body.buyerUserId ?? null,
-        productIds: body.items.map((item) => item.productId),
+        buyerEmail: email,
+        userId: null,
+        productIds,
       })
 
       if (!validatedCoupon.ok) {
         return NextResponse.json({ error: validatedCoupon.error }, { status: validatedCoupon.status ?? 400 })
       }
-
-      if (Math.abs(Math.round(body.discount) - validatedCoupon.discountAmount) > 2) {
-        return NextResponse.json(
-          { error: 'El descuento del cupón no coincide. Vuelve a aplicarlo antes de pagar.' },
-          { status: 400 }
-        )
-      }
     }
 
-    const lat = body.shippingAddress.lat
-    const lng = body.shippingAddress.lng
+    const discount = validatedCoupon?.ok ? validatedCoupon.discountAmount : 0
+    const total = serverSubtotal + serverShipping - discount
+    if (!Number.isSafeInteger(total) || total <= 0) {
+      return NextResponse.json({ error: 'El total del pedido debe ser mayor que cero.' }, { status: 400 })
+    }
+
+    const lat = address.lat
+    const lng = address.lng
     const cleanAddress = {
-      ...body.shippingAddress,
+      street: address.street.trim(),
+      city: address.city.trim(),
+      state: address.state.trim(),
+      zip: address.zip.trim(),
+      country: address.country.trim(),
       ...(typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng)
         ? { lat, lng }
         : {}),
@@ -195,25 +275,27 @@ export async function POST(request: NextRequest) {
       chile_delivery_channel: chileChannel ?? null,
     }
 
+    const { token: orderAccessToken, tokenHash: orderAccessTokenHash } = createOrderAccessToken()
     const { data: order, error: orderError } = await supabaseServer
       .from('orders')
       .insert({
-        buyer_email: body.buyerEmail,
-        buyer_name: body.buyerName,
-        buyer_phone: body.buyerPhone,
-        user_id: body.buyerUserId?.trim() || null,
+        buyer_email: email,
+        buyer_name: buyerName,
+        buyer_phone: buyerPhone || null,
+        user_id: null,
+        buyer_access_token_hash: orderAccessTokenHash,
         shipping_address: cleanAddress,
-        items: body.items.map((item) => ({
+        items: validCheckoutItems.map((item) => ({
           product_id: item.productId,
           product_name: item.productName,
           product_image: item.productImage,
           price: item.price,
           quantity: item.quantity,
         })),
-        subtotal: body.subtotal,
+        subtotal: serverSubtotal,
         shipping_cost: serverShipping,
-        discount: body.discount,
-        total: body.total,
+        discount,
+        total,
         payment_method: 'mercadopago',
         payment_status: 'pending',
         order_status: 'pending',
@@ -230,8 +312,8 @@ export async function POST(request: NextRequest) {
       const reserveResult = await reserveCouponRedemptionForOrder({
         couponId: validatedCoupon.coupon.id,
         orderId: order.id,
-        buyerEmail: body.buyerEmail,
-        userId: body.buyerUserId ?? null,
+        buyerEmail: email,
+        userId: null,
       })
 
       if (!reserveResult.ok) {
@@ -248,24 +330,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const { data: productBrands } = await supabaseServer
-      .from('products')
-      .select('id, brand_id')
-      .in('id', body.items.map((item) => item.productId))
-
-    const brandIds = Array.from(new Set((productBrands ?? []).map((product) => product.brand_id).filter(Boolean)))
-    if (brandIds.length > 1) {
-      return NextResponse.json(
-        { error: 'Por ahora no es posible pagar en un solo pedido productos de más de una tienda.' },
-        { status: 400 }
-      )
-    }
-
     const sellerBrandId = brandIds[0] ?? null
 
-    const gross = body.items.reduce((s, i) => s + Math.round(i.price) * i.quantity, 0)
-    const discountCapped = Math.min(discount, Math.max(0, gross))
-    const netFactor = gross > 0 ? (gross - discountCapped) / gross : 1
+    const productDiscount = Math.min(discount, serverSubtotal)
+    const targetNet = serverSubtotal - productDiscount
+    const chargedShipping = serverShipping - (discount - productDiscount)
+    const netFactor = serverSubtotal > 0 ? targetNet / serverSubtotal : 1
 
     const mpItems: Array<{
       title: string
@@ -273,29 +343,50 @@ export async function POST(request: NextRequest) {
       unit_price: number
       currency_id: string
       picture_url?: string
-    }> = body.items.map((item) => ({
+    }> = validCheckoutItems.map((item) => ({
       title: item.productName.slice(0, 127),
       quantity: item.quantity,
-      unit_price: Math.max(1, Math.round(item.price * netFactor)),
+      unit_price: Math.round(item.price * netFactor),
       currency_id: 'CLP',
       ...(item.productImage?.startsWith('http') ? { picture_url: item.productImage } : {}),
-    }))
+    })).filter((item) => item.unit_price > 0)
 
     let itemsSum = mpItems.reduce((s, i) => s + i.unit_price * i.quantity, 0)
-    const targetNet = gross - discountCapped
     if (mpItems.length > 0 && itemsSum !== targetNet) {
       const last = mpItems[mpItems.length - 1]
       const diff = targetNet - itemsSum
-      last.unit_price = Math.max(1, last.unit_price + Math.round(diff / last.quantity))
+      const adjustedPrice = last.unit_price + Math.round(diff / last.quantity)
+      if (adjustedPrice > 0 && adjustedPrice * last.quantity === last.unit_price * last.quantity + diff) {
+        last.unit_price = adjustedPrice
+      } else {
+        mpItems.splice(0, mpItems.length, {
+          title: 'Productos del pedido',
+          quantity: 1,
+          unit_price: targetNet,
+          currency_id: 'CLP',
+        })
+      }
+    } else if (targetNet > 0 && mpItems.length === 0) {
+      mpItems.push({
+        title: 'Productos del pedido',
+        quantity: 1,
+        unit_price: targetNet,
+        currency_id: 'CLP',
+      })
     }
 
-    if (serverShipping > 0) {
+    if (chargedShipping > 0) {
       mpItems.push({
         title: 'Envío',
         quantity: 1,
-        unit_price: serverShipping,
+        unit_price: chargedShipping,
         currency_id: 'CLP',
       })
+    }
+
+    if (mpItems.reduce((sum, item) => sum + item.unit_price * item.quantity, 0) !== total) {
+      console.error('checkout preference total did not match persisted order total')
+      return NextResponse.json({ error: 'No se pudo calcular el pago de forma segura.' }, { status: 500 })
     }
 
     try {
@@ -321,14 +412,14 @@ export async function POST(request: NextRequest) {
         }
         sellerAccessToken = token
         const rate = Number(process.env.MARKETPLACE_COMMISSION_RATE ?? '0.005')
-        marketplaceFee = Math.max(0, Math.round(body.total * rate))
+        marketplaceFee = Math.max(0, Math.round(total * rate))
       }
 
       const preference = await createPreference({
         items: mpItems,
         payer: {
-          name: body.buyerName,
-          email: body.buyerEmail,
+          name: buyerName,
+          email,
         },
         back_urls: {
           success: urls.success,
@@ -340,7 +431,7 @@ export async function POST(request: NextRequest) {
         external_reference: order.id,
         metadata: {
           order_id: order.id,
-          buyer_email: body.buyerEmail,
+          buyer_email: email,
           coupon_code: body.couponCode || '',
         },
         sellerAccessToken,
@@ -370,15 +461,13 @@ export async function POST(request: NextRequest) {
         preferenceId: preference.id,
         initPoint,
         orderId: order.id,
+        orderAccessToken,
       })
     } catch (mpErr) {
       console.error('Mercado Pago preference error:', mpErr)
       return NextResponse.json(
         {
-          error:
-            mpErr instanceof Error
-              ? mpErr.message
-              : 'Error al crear la preferencia de pago en Mercado Pago.',
+          error: 'Error al crear el enlace de pago en Mercado Pago.',
           orderId: order.id,
         },
         { status: 502 }

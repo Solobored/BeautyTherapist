@@ -27,6 +27,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'weekly' as const,
       priority: 0.8,
     })),
+    {
+      url: `${baseUrl}/politicas/derechos-arco`,
+      lastModified: new Date(),
+      changeFrequency: 'yearly' as const,
+      priority: 0.2,
+    },
     ...policyPages.map((page) => ({
       url: `${baseUrl}/politicas/${page.slug}`,
       lastModified: new Date(page.updatedAt),
