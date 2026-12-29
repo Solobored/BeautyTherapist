@@ -5,12 +5,15 @@ import { usePathname } from 'next/navigation'
 import { Clapperboard, Home, MoreHorizontal, ShoppingCart, Store } from 'lucide-react'
 import { CartDrawer } from '@/components/cart-drawer'
 import { useCart } from '@/contexts/cart-context'
+import { useBookings } from '@/hooks/use-bookings'
 import { useLanguage } from '@/contexts/language-context'
 
 export function MobileBottomNav() {
   const pathname = usePathname()
   const { t } = useLanguage()
-  const { itemCount, setIsOpen } = useCart()
+  const { itemCount: productCount, setIsOpen } = useCart()
+  const { bookings } = useBookings()
+  const itemCount = productCount + bookings.length
   const links = [
     { href: '/', label: t('nav.home'), icon: Home },
     { href: '/shop', label: t('nav.shop'), icon: Store },

@@ -32,11 +32,12 @@ function warnIfDefaultFrom(from: string, context: string) {
   }
 }
 
-async function deliverEmail(options: {
+export async function deliverEmail(options: {
   to: string | string[]
   subject: string
   html: string
   logContext: string
+  attachments?: Array<{ filename: string; content: Buffer }>
 }): Promise<EmailSendResult> {
   const key = process.env.RESEND_API_KEY?.trim()
   if (!key) {
@@ -53,6 +54,7 @@ async function deliverEmail(options: {
       to: options.to,
       subject: options.subject,
       html: options.html,
+      ...(options.attachments ? { attachments: options.attachments } : {}),
     })
 
     if (error) {
@@ -211,7 +213,7 @@ export async function sendOrderShippedToBuyer(input: {
   })
 }
 
-function escapeHtml(s: string) {
+export function escapeHtml(s: string) {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

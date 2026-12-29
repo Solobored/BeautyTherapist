@@ -6,11 +6,14 @@ import { X, Minus, Plus, ShoppingBag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useLanguage } from '@/contexts/language-context'
 import { useCart } from '@/contexts/cart-context'
+import { useBookings } from '@/hooks/use-bookings'
+import { formatSlot } from '@/lib/services'
 import { formatClp } from '@/lib/utils'
 
 export function CartDrawer() {
   const { t } = useLanguage()
   const { items, isOpen, setIsOpen, removeItem, updateQuantity, subtotal } = useCart()
+  const { bookings, total: servicesTotal, removeBooking } = useBookings()
   
   if (!isOpen) return null
   
@@ -38,7 +41,7 @@ export function CartDrawer() {
         
         {/* Items */}
         <div className="flex-1 overflow-y-auto p-4">
-          {items.length === 0 ? (
+          {items.length === 0 && bookings.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-center">
               <ShoppingBag className="h-16 w-16 text-muted-foreground/50 mb-4" />
               <p className="text-muted-foreground">{t('cart.empty')}</p>
@@ -52,6 +55,24 @@ export function CartDrawer() {
             </div>
           ) : (
             <ul className="space-y-4">
+              {bookings.map((b) => (
+                <li key={b.id} className="flex gap-4 p-3 bg-secondary/50 rounded-xl">
+                  <div className="relative h-20 w-20 rounded-lg overflow-hidden shrink-0 bg-muted">
+                    <Image src={b.imageUrl} alt={b.name} fill className="object-cover" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs text-accent font-medium uppercase tracking-wide">{b.brand}</p>
+                    <h3 className="font-medium text-sm truncate">{b.name}</h3>
+                    <p className="text-xs text-muted-foreground capitalize">{formatSlot(b.startsAt)} · {b.durationMin} min</p>
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm">{formatClp(b.price)}</p>
+                      <Button variant="ghost" size="sm" aria-label="Quitar cita" onClick={() => removeBooking(b.id)}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                </li>
+              ))}
               {items.map((item) => (
                 <li key={item.id} className="flex gap-4 p-3 bg-secondary/50 rounded-xl">
                   <div className="relative h-20 w-20 rounded-lg overflow-hidden shrink-0 bg-muted">
@@ -104,11 +125,11 @@ export function CartDrawer() {
         </div>
         
         {/* Footer */}
-        {items.length > 0 && (
+        {(items.length > 0 || bookings.length > 0) && (
           <div className="border-t border-border p-4 space-y-4 bg-secondary/30">
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">{t('cart.subtotal')}</span>
-              <span className="font-semibold text-lg">{formatClp(subtotal)}</span>
+              <span className="font-semibold text-lg">{formatClp(subtotal + servicesTotal)}</span>
             </div>
             <p className="text-xs text-muted-foreground">{t('cart.shipping')}: Calculated at checkout</p>
             <Button 

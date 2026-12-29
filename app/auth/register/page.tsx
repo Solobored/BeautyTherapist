@@ -27,6 +27,7 @@ function RegisterContent() {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   
   // Buyer fields
   const [buyerData, setBuyerData] = useState({
@@ -275,14 +276,27 @@ function RegisterContent() {
                     <Label htmlFor="confirmPassword">
                       {language === 'es' ? 'Confirmar Contrasena' : 'Confirm Password'} *
                     </Label>
-                    <Input
-                      id="confirmPassword"
-                      type="password"
-                      value={buyerData.confirmPassword}
-                      onChange={(e) => setBuyerData({ ...buyerData, confirmPassword: e.target.value })}
-                      placeholder="••••••••"
-                      required
-                    />
+                    <div className="relative">
+                      <Input
+                        id="confirmPassword"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        value={buyerData.confirmPassword}
+                        onChange={(e) => setBuyerData({ ...buyerData, confirmPassword: e.target.value })}
+                        placeholder="••••••••"
+                        className="pr-10"
+                        autoComplete="new-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((visible) => !visible)}
+                        aria-label={showConfirmPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                        aria-pressed={showConfirmPassword}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 
@@ -432,14 +446,27 @@ function RegisterContent() {
                     <Label htmlFor="sellerConfirmPassword">
                       {language === 'es' ? 'Confirmar Contrasena' : 'Confirm Password'} *
                     </Label>
-                    <Input
-                      id="sellerConfirmPassword"
-                      type="password"
-                      value={sellerData.confirmPassword}
-                      onChange={(e) => setSellerData({ ...sellerData, confirmPassword: e.target.value })}
-                      placeholder="••••••••"
-                      required
-                    />
+                    <div className="relative">
+                      <Input
+                        id="sellerConfirmPassword"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        value={sellerData.confirmPassword}
+                        onChange={(e) => setSellerData({ ...sellerData, confirmPassword: e.target.value })}
+                        placeholder="••••••••"
+                        className="pr-10"
+                        autoComplete="new-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((visible) => !visible)}
+                        aria-label={showConfirmPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                        aria-pressed={showConfirmPassword}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 

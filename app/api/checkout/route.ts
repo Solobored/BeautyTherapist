@@ -42,6 +42,8 @@ export type CheckoutRequestBody = {
   /** domicilio | punto (Blue Express / retiro) */
   chileDeliveryChannel?: ChileDeliveryChannel
   couponCode?: string
+  appointmentIds?: string[]
+  bookingToken?: string
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -97,9 +99,17 @@ export async function POST(request: NextRequest) {
     const buyerName = typeof body.buyerName === 'string' ? body.buyerName.trim() : ''
     const buyerPhone = typeof body.buyerPhone === 'string' ? body.buyerPhone.trim() : ''
 
+    const appointmentIds = Array.isArray(body.appointmentIds) ? body.appointmentIds : []
+    const bookingToken = typeof body.bookingToken === 'string' ? body.bookingToken : ''
+    if (appointmentIds.length > 3 || (appointmentIds.length > 0 && (!UUID_PATTERN.test(bookingToken) || !appointmentIds.every((id) => UUID_PATTERN.test(id))))) {
+      return NextResponse.json({ error: 'El carrito contiene citas inválidas.' }, { status: 400 })
+    }
+    // Un pedido solo de servicios no necesita dirección ni envío
+    const onlyServices = Array.isArray(body.items) && body.items.length === 0 && appointmentIds.length > 0
+
     if (
       !Array.isArray(body.items) ||
-      body.items.length < 1 ||
+      (body.items.length < 1 && !onlyServices) ||
       body.items.length > 30 ||
       !EMAIL_PATTERN.test(email) ||
       email.length > 254 ||
@@ -108,13 +118,13 @@ export async function POST(request: NextRequest) {
       buyerPhone.length > 40 ||
       !address ||
       typeof address !== 'object' ||
-      !['street', 'city', 'state', 'zip', 'country'].every((field) => {
+      (!onlyServices && !['street', 'city', 'state', 'zip', 'country'].every((field) => {
         const value = address[field as keyof typeof address]
         return typeof value === 'string' && value.trim().length > 0 && value.length <= 160
-      }) ||
+      })) ||
       !['national', 'international'].includes(body.shippingKind ?? 'national') ||
       (body.chileRegionCode != null && (typeof body.chileRegionCode !== 'string' || body.chileRegionCode.length > 12)) ||
-      (body.chileDeliveryChannel != null && !['punto', 'domicilio'].includes(body.chileDeliveryChannel)) ||
+      (body.chileDeliveryChannel != null && !['punto', 'domicilio', 'tienda'].includes(body.chileDeliveryChannel)) ||
       ((address.lat != null || address.lng != null) &&
         (typeof address.lat !== 'number' ||
           !Number.isFinite(address.lat) ||
@@ -151,6 +161,7 @@ export async function POST(request: NextRequest) {
         : undefined
 
     if (
+      !onlyServices &&
       destinationIsChile &&
       (!body.chileRegionCode?.trim() ||
         !validateCommuneInRegion(address.city.trim(), body.chileRegionCode.trim()))
@@ -161,7 +172,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const shippingResolved = await resolveServerShippingClp({
+    const storePickup = destinationIsChile && String(body.chileDeliveryChannel) === 'tienda'
+    const shippingResolved = onlyServices || storePickup ? { ok: true as const, clp: 0 } : await resolveServerShippingClp({
       shippingKind,
       shippingAddress: { country: address.country.trim() },
       chileRegionCode: body.chileRegionCode,
@@ -218,6 +230,36 @@ export async function POST(request: NextRequest) {
 
     const validCheckoutItems = checkoutItems as NonNullable<(typeof checkoutItems)[number]>[]
     const brandIds = Array.from(new Set(validCheckoutItems.map((item) => item.brandId)))
+    const { data: held, error: heldError } = appointmentIds.length
+      ? await supabaseServer
+          .from('appointments')
+          .select('id, brand_id, price, services(name)')
+          .in('id', appointmentIds)
+          .eq('holder_token', bookingToken)
+          .eq('status', 'held')
+          .gt('hold_expires_at', new Date().toISOString())
+      : { data: [], error: null }
+    if (heldError) {
+      return NextResponse.json({ error: 'No se pudieron validar las citas.' }, { status: 503 })
+    }
+    const appointments = held ?? []
+    if (appointments.length !== appointmentIds.length) {
+      return NextResponse.json({ error: 'Tu reserva venció o ya no está disponible. Elige la hora nuevamente.' }, { status: 409 })
+    }
+    for (const a of appointments) if (!brandIds.includes(String(a.brand_id))) brandIds.push(String(a.brand_id))
+    const servicesTotal = appointments.reduce((sum, a) => sum + Number(a.price), 0)
+
+    if (storePickup && !onlyServices) {
+      const { data: store } = await supabaseServer
+        .from('brand_booking_settings')
+        .select('allow_pickup')
+        .eq('brand_id', brandIds[0])
+        .maybeSingle()
+      if (!store?.allow_pickup) {
+        return NextResponse.json({ error: 'Esta tienda no ofrece retiro en el local.' }, { status: 400 })
+      }
+    }
+
     if (brandIds.length !== 1) {
       return NextResponse.json(
         { error: 'Por ahora no es posible pagar en un solo pedido productos de más de una tienda.' },
@@ -267,7 +309,7 @@ export async function POST(request: NextRequest) {
     }
 
     const discount = validatedCoupon?.ok ? validatedCoupon.discountAmount : 0
-    const total = serverSubtotal + serverShipping - discount
+    const total = serverSubtotal + serverShipping - discount + servicesTotal
     if (!Number.isSafeInteger(total) || total <= 0) {
       return NextResponse.json({ error: 'El total del pedido debe ser mayor que cero.' }, { status: 400 })
     }
@@ -285,7 +327,7 @@ export async function POST(request: NextRequest) {
         : {}),
       shipping_kind: shippingKind,
       chile_region_code: body.chileRegionCode?.trim() ?? null,
-      chile_delivery_channel: chileChannel ?? null,
+      chile_delivery_channel: storePickup ? 'tienda' : chileChannel ?? null,
     }
 
     const { token: orderAccessToken, tokenHash: orderAccessTokenHash } = createOrderAccessToken()
@@ -305,7 +347,7 @@ export async function POST(request: NextRequest) {
           price: item.price,
           quantity: item.quantity,
         })),
-        subtotal: serverSubtotal,
+        subtotal: serverSubtotal + servicesTotal,
         shipping_cost: serverShipping,
         discount,
         total,
@@ -319,6 +361,22 @@ export async function POST(request: NextRequest) {
 
     if (orderError || !order) {
       return NextResponse.json({ error: 'Unable to create order' }, { status: 500 })
+    }
+
+    if (appointmentIds.length) {
+      // Enlaza las citas y extiende el plazo mientras se paga
+      const { data: linked, error: linkError } = await supabaseServer
+        .from('appointments')
+        .update({ order_id: order.id, hold_expires_at: new Date(Date.now() + 30 * 60_000).toISOString() })
+        .in('id', appointmentIds)
+        .eq('holder_token', bookingToken)
+        .eq('status', 'held')
+        .is('order_id', null)
+        .select('id')
+      if (linkError || linked?.length !== appointmentIds.length) {
+        await supabaseServer.from('orders').update({ payment_status: 'cancelled', order_status: 'cancelled' }).eq('id', order.id)
+        return NextResponse.json({ error: 'Tu reserva venció. Elige la hora nuevamente.' }, { status: 409 })
+      }
     }
 
     if (validatedCoupon?.ok) {
@@ -386,6 +444,11 @@ export async function POST(request: NextRequest) {
         unit_price: targetNet,
         currency_id: 'CLP',
       })
+    }
+
+    for (const a of appointments) {
+      const service = a.services as unknown as { name?: string } | null
+      mpItems.push({ title: `Cita: ${service?.name ?? 'Servicio'}`.slice(0, 127), quantity: 1, unit_price: Number(a.price), currency_id: 'CLP' })
     }
 
     if (chargedShipping > 0) {

@@ -1,12 +1,12 @@
 import {
   LayoutDashboard, LineChart, Wallet, Receipt, Package, ClipboardList, FileText, Tags, Star, Sparkles,
-  Clapperboard, Ticket, Store, Truck, type LucideIcon,
+  Clapperboard, CalendarDays, Ticket, Store, Truck, type LucideIcon,
 } from 'lucide-react'
 
 export type SectionId =
   | 'resumen' | 'ventas' | 'finanzas' | 'costos'
   | 'categorias' | 'destacados' | 'videos'
-  | 'cupones' | 'resenas'
+  | 'cupones' | 'resenas' | 'servicios'
   | 'mi-marca' | 'envios'
 
 export type NavItem = {
@@ -34,6 +34,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/seller/products', label: 'Productos', icon: Package },
       { href: '/seller/orders', label: 'Pedidos', icon: ClipboardList },
+      { id: 'servicios', label: 'Servicios y citas', icon: CalendarDays },
       { id: 'categorias', label: 'Categorías', icon: Tags },
       { id: 'destacados', label: 'Destacados', icon: Sparkles },
       { id: 'videos', label: 'Videos', icon: Clapperboard },
@@ -59,6 +60,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const PRIMARY_MOBILE: SectionId[] = ['resumen', 'ventas', 'finanzas', 'costos']
 
 export const SECTION_TITLES: Record<SectionId, { title: string; subtitle: string }> = {
+  servicios: { title: 'Servicios y citas', subtitle: 'Agenda, servicios y horario de atención' },
   resumen: { title: 'Resumen', subtitle: 'El pulso de tu negocio de un vistazo' },
   ventas: { title: 'Ventas', subtitle: 'Pedidos, productos y clientes' },
   finanzas: { title: 'Finanzas', subtitle: 'Ingresos, costos y utilidad real' },

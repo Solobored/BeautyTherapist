@@ -1,6 +1,7 @@
 'use client'
 
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, useCallback } from 'react'
+import { SellerServicesManager } from '@/components/services/seller-services-manager'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { SellerProfileEditor } from '@/components/seller-profile-editor'
@@ -92,6 +93,7 @@ function DashboardContent() {
       {section === 'ventas' && <SalesSection fin={fin} />}
       {section === 'finanzas' && <FinanceSection fin={fin} />}
       {section === 'costos' && <CostsSection fin={fin} products={products} seller={sellerLite} />}
+      {section === 'servicios' && <ServicesPanel seller={seller} />}
       {section === 'categorias' && <SellerCategoriesManager seller={seller} products={products} />}
       {section === 'destacados' && <FeaturedSection seller={sellerLite} products={products} />}
       {section === 'videos' && <SellerVideosManager seller={seller} products={products.map((p) => ({ id: p.id, name: p.name, nameEs: p.nameEs }))} />}
@@ -110,6 +112,11 @@ function DashboardContent() {
       )}
     </DashboardShell>
   )
+}
+
+function ServicesPanel({ seller }: { seller: Parameters<typeof sellerApiHeaders>[0] }) {
+  const headers = useCallback(() => sellerApiHeaders(seller), [seller])
+  return <SellerServicesManager headers={headers} />
 }
 
 export default function SellerDashboardPage() {

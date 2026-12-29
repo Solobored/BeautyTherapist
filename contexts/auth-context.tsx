@@ -276,9 +276,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
   
   const registerSeller = async (data: Omit<Seller, 'id' | 'type'> & { password: string }): Promise<boolean> => {
-    // Registro de nuevos sellers deshabilitado temporalmente; dejar login intacto
-    await new Promise(resolve => setTimeout(resolve, 200))
-    return false
+    try {
+      const res = await fetch('/api/seller/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.seller) return false
+      setUser(json.seller as Seller)
+      return true
+    } catch {
+      return false
+    }
   }
 
   const changeSellerCredentials = async ({

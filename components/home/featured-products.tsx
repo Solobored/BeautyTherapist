@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { Clock3, Play, Star } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ServiceCard } from '@/components/services/service-card'
+import { useServices } from '@/hooks/use-bookings'
 import { ProductCard } from '@/components/product-card'
 import { useLanguage } from '@/contexts/language-context'
 import { useProducts } from '@/hooks/use-products'
@@ -39,6 +41,7 @@ export function FeaturedProducts() {
   const [blogPosts, setBlogPosts] = useState<BlogPostRecord[]>([])
   const [spotlight, setSpotlight] = useState<StoreSpotlight | null>(null)
   const mobileDealsRef = useRef<HTMLDivElement>(null)
+  const { services } = useServices()
 
   useEffect(() => {
     let cancelled = false
@@ -173,14 +176,14 @@ export function FeaturedProducts() {
 
   useEffect(() => {
     const carousel = mobileDealsRef.current
-    if (!carousel || discountedProducts.length < 2) return
+    if (!carousel || carousel.children.length < 2) return
 
     let slideIndex = 0
     const interval = window.setInterval(() => {
       slideIndex += 1
       carousel.scrollTo({ left: slideIndex * carousel.clientWidth, behavior: 'smooth' })
 
-      if (slideIndex === discountedProducts.length) {
+      if (slideIndex >= carousel.children.length - 1) {
         window.setTimeout(() => {
           if (!mobileDealsRef.current) return
           mobileDealsRef.current.scrollLeft = 0
@@ -190,7 +193,7 @@ export function FeaturedProducts() {
     }, 3800)
 
     return () => window.clearInterval(interval)
-  }, [discountedProducts.length])
+  }, [discountedProducts.length, services.length])
 
   if (loading) {
     return (
@@ -248,7 +251,8 @@ export function FeaturedProducts() {
                 const originalPrice = Number(product.comparePrice ?? 0)
                 const discount = Math.round(((originalPrice - product.price) / originalPrice) * 100)
                 return (
-                  <Link key={`${product.id}-${index}`} href={`/shop/${product.id}`} aria-hidden={index === discountedProducts.length ? 'true' : undefined} tabIndex={index === discountedProducts.length ? -1 : undefined} className="snap-start flex h-28 w-full min-w-full shrink-0 items-center gap-4 rounded-xl bg-card p-3 text-left sm:h-32 sm:gap-5 sm:p-4">
+                  <Fragment key={`${product.id}-${index}`}>
+                  <Link href={`/shop/${product.id}`} aria-hidden={index === discountedProducts.length ? 'true' : undefined} tabIndex={index === discountedProducts.length ? -1 : undefined} className="snap-start flex h-28 w-full min-w-full shrink-0 items-center gap-4 rounded-xl bg-card p-3 text-left sm:h-32 sm:gap-5 sm:p-4">
                     <span className="relative block size-22 shrink-0 overflow-hidden rounded-lg bg-secondary sm:size-26">
                       <Image src={product.images[0] || '/placeholder.svg'} alt={product.nameEs || product.name} fill sizes="(max-width: 1023px) 104px, 0px" className="object-cover" />
                     </span>
@@ -261,6 +265,19 @@ export function FeaturedProducts() {
                       </span>
                     </span>
                   </Link>
+                  {services[index % Math.max(services.length, 1)] && index < discountedProducts.length && (
+                    <Link href={`/services/${services[index % services.length].id}`} className="flex w-full shrink-0 snap-start items-center gap-3 rounded-lg bg-card p-2">
+                      <span className="relative block size-22 shrink-0 overflow-hidden rounded-lg bg-secondary sm:size-26">
+                        <Image src={services[index % services.length].imageUrl} alt={services[index % services.length].name} fill sizes="104px" className="object-cover" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block line-clamp-2 text-sm font-semibold">{services[index % services.length].name}</span>
+                        <span className="block text-xs text-muted-foreground">{services[index % services.length].durationMin} min</span>
+                        <span className="block font-bold">{formatClp(services[index % services.length].price)}</span>
+                      </span>
+                    </Link>
+                  )}
+                  </Fragment>
                 )
               })}
             </div>
@@ -290,8 +307,11 @@ export function FeaturedProducts() {
 
         {firstGrid.length > 0 && (
           <div className="home-product-grid mb-5 grid grid-cols-2 gap-2 md:mb-8 md:grid-cols-4 md:gap-4">
-            {firstGrid.map((product) => (
-              <ProductCard key={product.id} product={product} compact />
+            {firstGrid.map((product, i) => (
+              <Fragment key={product.id}>
+                <ProductCard product={product} compact />
+                {services[Math.floor(i / 2)] && i % 2 === 0 && <ServiceCard service={services[Math.floor(i / 2)]} compact />}
+              </Fragment>
             ))}
           </div>
         )}
@@ -390,8 +410,11 @@ export function FeaturedProducts() {
 
         {secondGrid.length > 0 && (
           <div className="home-product-grid mt-5 grid grid-cols-2 gap-2 md:mt-8 md:grid-cols-4 md:gap-4">
-            {secondGrid.map((product) => (
-              <ProductCard key={product.id} product={product} compact />
+            {secondGrid.map((product, i) => (
+              <Fragment key={product.id}>
+                <ProductCard product={product} compact />
+                {services[2 + Math.floor(i / 2)] && i % 2 === 0 && <ServiceCard service={services[2 + Math.floor(i / 2)]} compact />}
+              </Fragment>
             ))}
           </div>
         )}

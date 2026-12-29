@@ -19,6 +19,8 @@ import { useAuth } from '@/contexts/auth-context'
 import Link from 'next/link'
 import { formatClp } from '@/lib/utils'
 import { getBuyerOrderAccessToken, saveBuyerOrderAccessToken } from '@/lib/order-access-client'
+import { useBookings, bookingToken } from '@/hooks/use-bookings'
+import { formatSlot } from '@/lib/services'
 import type { MapPinValue } from '@/components/checkout/AddressMapPicker'
 import { CHILE_SHIPPING_REGIONS } from '@/lib/chile-shipping'
 import { validateCommuneInRegion, getRegionForCommune, normalizeRegionCode, CHILE_REGIONS_COMMUNES } from '@/lib/chile-regions-communes'
@@ -60,6 +62,22 @@ type CheckoutCoupon = {
 function CheckoutContent() {
   const { t } = useLanguage()
   const { items, subtotal, clearCart, addItem } = useCart()
+  const { bookings, total: servicesTotal, loaded: bookingsLoaded, removeBooking } = useBookings()
+  const [stepIndex, setStepIndex] = useState(0)
+  const [pickup, setPickup] = useState<{ address: string } | null>(null)
+  const [geoKey, setGeoKey] = useState(0)
+  const firstProductId = items[0]?.id
+  useEffect(() => {
+    if (!firstProductId) return
+    fetch(`/api/services?pickupFor=${firstProductId}`)
+      .then((r) => r.json())
+      .then((d) => setPickup(d.pickup))
+      .catch(() => setPickup(null))
+  }, [firstProductId])
+  // Un carrito solo con citas salta Ubicación y Envío
+  const onlyServices = items.length === 0
+  const steps = onlyServices ? ['datos', 'pago'] : ['datos', 'ubicacion', 'envio', 'pago']
+  const step = steps[Math.min(stepIndex, steps.length - 1)]
   const { user, isAuthenticated, userType } = useAuth()
   const searchParams = useSearchParams()
   const submitLock = useRef(false)
@@ -294,7 +312,7 @@ function CheckoutContent() {
   }, [searchParams, clearCart])
 
   const fetchChileShippingQuote = useCallback(async () => {
-    if (formData.shippingKind !== 'national' || !isChile) return
+    if (formData.shippingKind !== 'national' || !isChile || String(formData.chileDeliveryChannel) === 'tienda') return
     if (!formData.chileRegionCode.trim()) {
       setChileQuoteClp(null)
       setChileQuoteDetail(null)
@@ -374,7 +392,9 @@ function CheckoutContent() {
     }
   }
   
-  const total = subtotal + shippingCost - discount
+  const isPickup = isChile && formData.shippingKind === 'national' && String(formData.chileDeliveryChannel) === 'tienda'
+  const finalShipping = onlyServices || isPickup ? 0 : shippingCost
+  const total = subtotal + finalShipping - discount + servicesTotal
 
   const handleShareCheckoutLink = async () => {
     setShareBusy(true)
@@ -503,20 +523,50 @@ function CheckoutContent() {
     isChile &&
     (chileQuoteLoading || chileQuoteClp == null || !formData.chileRegionCode.trim())
 
+  const stepError = () => {
+    if (step === 'datos' && (!formData.fullName.trim() || !/^\S+@\S+\.\S+$/.test(formData.email) || !formData.phone.trim())) {
+      return 'Completa tu nombre, un correo válido y tu teléfono.'
+    }
+    if (step === 'ubicacion') {
+      if (![formData.address, formData.city, formData.state, formData.zip, formData.country].every((v) => v.trim())) return 'Completa todos los datos de tu dirección.'
+      if (!mapPin) return 'Marca el punto exacto en el mapa.'
+    }
+    if (step === 'envio' && !isPickup && chileShippingBlocked) return 'Selecciona región y tipo de entrega y espera la cotización.'
+    return ''
+  }
+
+  const goNext = () => {
+    const error = stepError()
+    setSubmitError(error || null)
+    if (error) return
+    setStepIndex((i) => i + 1)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const useMyLocation = () => {
+    navigator.geolocation?.getCurrentPosition(
+      ({ coords }) => { setMapPin({ lat: coords.latitude, lng: coords.longitude }); setGeoKey((n) => n + 1) },
+      () => setSubmitError('No pudimos obtener tu ubicación. Marca el punto en el mapa.'),
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    // La tecla Enter avanza de paso en vez de pagar
+    if (step !== 'pago') { goNext(); return }
 
     if (submitLock.current) return
     submitLock.current = true
     
     // Validar que se haya seleccionado un punto en el mapa
-    if (!mapPin) {
+    if (!onlyServices && !mapPin) {
       setSubmitError('Debes seleccionar un punto exacto en el mapa para completar tu compra.')
       submitLock.current = false
       return
     }
     
-    if (chileShippingBlocked) {
+    if (!onlyServices && !isPickup && chileShippingBlocked) {
       setSubmitError('Selecciona región y tipo de entrega y espera la cotización de envío.')
       submitLock.current = false
       return
@@ -565,7 +615,9 @@ function CheckoutContent() {
           formData.shippingKind === 'national' && isChile ? formData.chileRegionCode : undefined,
         chileDeliveryChannel:
           formData.shippingKind === 'national' && isChile ? formData.chileDeliveryChannel : undefined,
-        couponCode: appliedCoupon?.code || couponCode || undefined,
+        couponCode: onlyServices ? undefined : appliedCoupon?.code || couponCode || undefined,
+        appointmentIds: bookings.map((b) => b.id),
+        bookingToken: bookingToken(),
       }
 
       const res = await fetch('/api/checkout', {
@@ -624,7 +676,8 @@ function CheckoutContent() {
     })
   }
   
-  if (items.length === 0) {
+  if (items.length === 0 && bookings.length === 0) {
+    if (!bookingsLoaded) return <CheckoutFallback />
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
@@ -663,16 +716,27 @@ function CheckoutContent() {
             </div>
           )}
           
-          <form onSubmit={handleSubmit}>
+          <div className="mb-6 grid gap-2" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }}>
+            {steps.map((s, i) => (
+              <button key={s} type="button" disabled={i > stepIndex} onClick={() => { setStepIndex(i); setSubmitError(null) }} className="text-center text-xs">
+                <span className={`mb-1 block h-1.5 rounded-full ${i <= stepIndex ? 'bg-accent' : 'bg-border'}`} />
+                <span className={s === step ? 'font-semibold' : 'text-muted-foreground'}>
+                  {{ datos: 'Mis datos', ubicacion: 'Ubicación', envio: 'Envío', pago: 'Pago' }[s]}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleSubmit} noValidate>
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
               {/* Checkout Form */}
               <div className="lg:col-span-2 space-y-8">
                 {/* Shipping Information */}
-                <section className="bg-card rounded-2xl p-6 border border-border/50">
-                  <h2 className="font-serif text-xl font-semibold mb-6">{t('checkout.shipping')}</h2>
+                <section className={`bg-card rounded-2xl p-6 border border-border/50 ${step === 'pago' ? 'hidden' : ''}`}>
+                  <h2 className="font-serif text-xl font-semibold mb-6">{step === 'datos' ? 'Mis datos' : step === 'envio' ? 'Tipo de envío' : t('checkout.shipping')}</h2>
                   
                   {/* Saved Addresses Selector */}
-                  {isAuthenticated && userType === 'buyer' && user?.type === 'buyer' && user.addresses.length > 0 && (
+                  {step === 'ubicacion' && isAuthenticated && userType === 'buyer' && user?.type === 'buyer' && user.addresses.length > 0 && (
                     <div className="mb-6">
                       <Label className="mb-2 block">
                         Direcciones Guardadas
@@ -692,7 +756,7 @@ function CheckoutContent() {
                     </div>
                   )}
                   
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className={step === 'datos' ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'hidden'}>
                     <div className="md:col-span-2">
                       <Label htmlFor="fullName">{t('checkout.fullName')}</Label>
                       <Input
@@ -727,7 +791,14 @@ function CheckoutContent() {
                         className="mt-1"
                       />
                     </div>
-                    
+                  </div>
+
+                  <div className={step === 'ubicacion' ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'hidden'}>
+                    <div className="md:col-span-2">
+                      <Button type="button" variant="outline" className="w-full rounded-full" onClick={useMyLocation}>
+                        Usar mi ubicación actual
+                      </Button>
+                    </div>
                     <div className="md:col-span-2">
                       <Label htmlFor="address">{t('checkout.address')}</Label>
                       <Input
@@ -889,14 +960,14 @@ function CheckoutContent() {
                           ? [country.lat, country.lng]
                           : [-33.4489, -70.6693]
                         return (
-                          <AddressMapPicker value={mapPin} onChange={setMapPin} center={center} />
+                          <AddressMapPicker key={geoKey} value={mapPin} onChange={setMapPin} center={center} />
                         )
                       })()}
                     </div>
                   </div>
                   
                   {/* Envío: Chile por peso / región / Blue Express */}
-                  <div className="mt-6 space-y-4">
+                  <div className={step === 'envio' ? 'space-y-4' : 'hidden'}>
                     <Label className="mb-1 block">Ámbito del envío</Label>
                     <RadioGroup
                       value={formData.shippingKind}
@@ -995,6 +1066,12 @@ function CheckoutContent() {
                               <RadioGroupItem value="punto" id="del-punto" />
                               <span className="text-sm">Retiro en punto (Blue Express u operador asociado)</span>
                             </label>
+                            {pickup && (
+                              <label className="flex items-center gap-2 cursor-pointer rounded-lg border border-transparent p-2 has-[:checked]:border-accent has-[:checked]:bg-background">
+                                <RadioGroupItem value="tienda" id="del-tienda" />
+                                <span className="text-sm">Retiro en tienda (gratis): {pickup.address}</span>
+                              </label>
+                            )}
                           </RadioGroup>
                           <p className="text-xs text-muted-foreground mt-2">
                             Esto aplica solo a Blue Express: bulto XS hasta 0,5 kg; S hasta 3 kg. Si superas 3 kg se
@@ -1044,7 +1121,7 @@ function CheckoutContent() {
                 </section>
                 
                 {/* Payment Method */}
-                <section className="bg-card rounded-2xl p-6 border border-border/50">
+                <section className={`bg-card rounded-2xl p-6 border border-border/50 ${step === 'pago' ? '' : 'hidden'}`}>
                   <h2 className="font-serif text-xl font-semibold mb-6">{t('checkout.payment')}</h2>
 
                   <div className="p-4 rounded-xl border border-accent/40 bg-accent/5">
@@ -1057,7 +1134,7 @@ function CheckoutContent() {
                 </section>
                 
                 {/* Create Account Option - only show if not logged in */}
-                {!isAuthenticated && (
+                {step === 'datos' && !isAuthenticated && (
                   <label className="flex items-center gap-3 cursor-pointer">
                     <Checkbox
                       checked={formData.createAccount}
@@ -1070,11 +1147,22 @@ function CheckoutContent() {
               
               {/* Order Summary */}
               <div className="lg:col-span-1">
-                <div className="bg-card rounded-2xl p-6 border border-border/50 sticky top-24">
-                  <h2 className="font-serif text-xl font-semibold mb-6">{t('checkout.orderSummary')}</h2>
+                <div className="receipt lg:sticky lg:top-24">
+                  <p className="text-center font-serif text-2xl font-semibold">Beauty &amp; Therapy</p>
+                  <h2 className="mb-4 border-b border-dashed border-border pb-3 text-center text-xs uppercase tracking-widest">{t('checkout.orderSummary')}</h2>
                   
                   {/* Items */}
                   <ul className="space-y-4 mb-6">
+                    {bookings.map((b) => (
+                      <div key={b.id} className="flex items-start justify-between gap-2 text-sm">
+                        <div>
+                          <p>1x {b.name}</p>
+                          <p className="text-xs capitalize text-muted-foreground">{formatSlot(b.startsAt)} · {b.durationMin} min</p>
+                          <button type="button" className="text-xs text-accent" onClick={() => removeBooking(b.id)}>Eliminar</button>
+                        </div>
+                        <span>{formatClp(b.price)}</span>
+                      </div>
+                    ))}
                     {items.map((item) => (
                       <li key={item.id} className="flex gap-3">
                         <div className="relative h-16 w-16 rounded-lg overflow-hidden bg-muted shrink-0">
@@ -1151,7 +1239,7 @@ function CheckoutContent() {
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-muted-foreground">{t('cart.shipping')}</span>
-                      <span>{formatClp(shippingCost)}</span>
+                      <span>{formatClp(finalShipping)}</span>
                     </div>
                     {discount > 0 && (
                       <div className="flex items-center justify-between text-sm text-green-600">
@@ -1189,13 +1277,20 @@ function CheckoutContent() {
                   </div>
 
                   {/* Submit Button */}
-                  <Button 
-                    type="submit" 
-                    className="w-full mt-6 bg-accent hover:bg-accent/90 text-accent-foreground"
-                    disabled={isSubmitting || chileShippingBlocked}
-                  >
-                    {isSubmitting ? t('common.loading') : t('checkout.placeOrder')}
-                  </Button>
+                  {step !== 'pago' ? (
+                    <Button key="next" type="button" className="w-full mt-6 rounded-full bg-accent hover:bg-accent/90 text-accent-foreground" onClick={goNext}>
+                      Continuar
+                    </Button>
+                  ) : (
+                    <Button
+                      key="pay"
+                      type="submit"
+                      className="w-full mt-6 rounded-full bg-accent hover:bg-accent/90 text-accent-foreground"
+                      disabled={isSubmitting || (!onlyServices && !isPickup && chileShippingBlocked)}
+                    >
+                      {isSubmitting ? t('common.loading') : t('checkout.placeOrder')}
+                    </Button>
+                  )}
                   {submitError && (
                     <p className="text-sm text-destructive mt-3 text-center">{submitError}</p>
                   )}

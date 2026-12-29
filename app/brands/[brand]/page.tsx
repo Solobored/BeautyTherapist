@@ -6,6 +6,9 @@ import Link from 'next/link'
 import { ChevronRight, Facebook, Instagram, Star } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
+import { ServiceCard } from '@/components/services/service-card'
+import { TypeFilter, type ItemType } from '@/components/services/type-filter'
+import { useServices } from '@/hooks/use-bookings'
 import { ProductCard } from '@/components/product-card'
 import { Card, CardContent } from '@/components/ui/card'
 import { useLanguage } from '@/contexts/language-context'
@@ -22,6 +25,9 @@ export default function BrandPage({ params }: { params: Promise<{ brand: string 
   
   const fallbackBrand = useMemo(() => brands.find(b => b.slug === brandSlug), [brandSlug])
   const brand = remoteBrand || fallbackBrand || null
+  const { services } = useServices()
+  const brandServices = services.filter((s) => s.brandSlug === brandSlug)
+  const [itemType, setItemType] = useState<ItemType>('Todo')
 
   if (!brand && !brandLoading) {
     notFound()
@@ -146,11 +152,20 @@ export default function BrandPage({ params }: { params: Promise<{ brand: string 
             <ChevronRight className="h-4 w-4" />
             <span className="text-foreground">{brand?.name}</span>
           </nav>
+
           
           {/* Description */}
           <div className="max-w-3xl mb-12">
             <p className="text-muted-foreground leading-relaxed">{description}</p>
           </div>
+          {brandServices.length > 0 && <TypeFilter value={itemType} onChange={setItemType} />}
+          {itemType !== 'Productos' && brandServices.length > 0 && (
+            <div className="mb-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {brandServices.map((service) => <ServiceCard key={service.id} service={service} />)}
+            </div>
+          )}
+          <div className={itemType === 'Servicios' ? 'hidden' : ''}>
+
 
           {/* Featured Products */}
           {featuredProducts.length > 0 && (
@@ -267,6 +282,7 @@ export default function BrandPage({ params }: { params: Promise<{ brand: string 
               </p>
             )}
           </section>
+        </div>
         </div>
       </main>
       <Footer />

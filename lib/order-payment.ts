@@ -1,3 +1,5 @@
+import { formatSlot } from '@/lib/services'
+import { sendAppointmentEmails } from '@/lib/appointment-emails'
 import { supabaseServer } from '@/lib/supabase-server'
 import { decrementStockForOrderLines, type OrderLineJson } from '@/lib/order-stock'
 import { sendOrderConfirmedToBuyer, sendOrderConfirmedToSeller } from '@/lib/email'
@@ -207,13 +209,24 @@ export async function ensureApprovedOrderNotificationsWithOptions(
     return { ok: false as const, order, result: undefined }
   }
 
-  const items = Array.isArray(order.items) ? (order.items as OrderItem[]) : []
+  const items = Array.isArray(order.items) ? [...(order.items as OrderItem[])] : []
+
+  try {
+    const { data: appts } = await supabaseServer.from('appointments').select('price, starts_at, services(name)').eq('order_id', order.id)
+    for (const a of appts ?? []) {
+      const service = a.services as unknown as { name?: string } | null
+      items.push({ product_name: `Cita ${formatSlot(a.starts_at)}: ${service?.name ?? 'Servicio'}`, quantity: 1, price: a.price })
+    }
+  } catch (e) {
+    console.error('appointment email lines', e)
+  }
 
   let buyerAttempted = false
   let buyerSent = false
   let buyerError: string | undefined
 
-  if (options?.forceBuyer || !order.buyer_confirmation_email_sent_at) {
+  const hasProducts = Array.isArray(order.items) && order.items.length > 0
+  if (hasProducts && (options?.forceBuyer || !order.buyer_confirmation_email_sent_at)) {
     buyerAttempted = true
     const buyerResult = await sendOrderConfirmedToBuyer({
       to: order.buyer_email,
@@ -242,6 +255,12 @@ export async function ensureApprovedOrderNotificationsWithOptions(
         .eq('id', order.id)
       order.buyer_confirmation_email_sent_at = new Date().toISOString()
     }
+  }
+
+  try {
+    await sendAppointmentEmails(order)
+  } catch (e) {
+    console.error('appointment emails', e)
   }
 
   const sellerOutcome = await notifySellersForConfirmedOrder(order, { force: options?.forceSellers })

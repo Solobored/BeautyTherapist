@@ -53,11 +53,6 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/seller/register" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  {t('footer.sellWithUs')}
-                </Link>
-              </li>
-              <li>
                 <Link href="/blog" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                   {t('nav.blog')}
                 </Link>

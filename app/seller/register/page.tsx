@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,6 +29,8 @@ export default function SellerRegisterPage() {
   
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   
   const handleInputChange = (field: string, value: string | boolean) => {
     setFormData(prev => ({ ...prev, [field]: value }))
@@ -38,12 +41,17 @@ export default function SellerRegisterPage() {
     setError('')
     
     if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match')
+      setError('Las contraseñas no coinciden.')
+      return
+    }
+
+    if (formData.password.length < 12) {
+      setError('La contraseña debe tener al menos 12 caracteres.')
       return
     }
     
     if (!formData.acceptTerms) {
-      setError('You must accept the terms and conditions')
+      setError('Debes aceptar los términos y condiciones.')
       return
     }
     
@@ -59,7 +67,7 @@ export default function SellerRegisterPage() {
     if (success) {
       router.push('/seller/dashboard')
     } else {
-      setError('Registration failed. Please try again.')
+      setError('No se pudo completar el registro. Revisa los datos e inténtalo de nuevo.')
     }
     
     setIsLoading(false)
@@ -129,27 +137,53 @@ export default function SellerRegisterPage() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="password">{t('seller.password')}</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) => handleInputChange('password', e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="••••••••"
-                />
+                <div className="relative mt-1">
+                  <Input
+                    id="password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={formData.password}
+                    onChange={(e) => handleInputChange('password', e.target.value)}
+                    required
+                    className="pr-10"
+                    minLength={12}
+                    autoComplete="new-password"
+                    placeholder="Mínimo 12 caracteres"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    aria-pressed={showPassword}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
               </div>
               <div>
                 <Label htmlFor="confirmPassword">{t('seller.confirmPassword')}</Label>
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  value={formData.confirmPassword}
-                  onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="••••••••"
-                />
+                <div className="relative mt-1">
+                  <Input
+                    id="confirmPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    value={formData.confirmPassword}
+                    onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
+                    required
+                    className="pr-10"
+                    minLength={12}
+                    autoComplete="new-password"
+                    placeholder="Repite tu contraseña"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((visible) => !visible)}
+                    aria-label={showConfirmPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    aria-pressed={showConfirmPassword}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
               </div>
             </div>
             

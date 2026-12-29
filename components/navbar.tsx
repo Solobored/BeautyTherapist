@@ -6,6 +6,7 @@ import { Search, ShoppingBag, User, Heart, ChevronDown, LogOut, Package, Ticket,
 import { Button } from '@/components/ui/button'
 import { useLanguage } from '@/contexts/language-context'
 import { useCart } from '@/contexts/cart-context'
+import { useBookings } from '@/hooks/use-bookings'
 import { useAuth } from '@/contexts/auth-context'
 import {
   DropdownMenu,
@@ -17,7 +18,9 @@ import {
 
 export function Navbar() {
   const { t } = useLanguage()
-  const { itemCount, setIsOpen } = useCart()
+  const { itemCount: productCount, setIsOpen } = useCart()
+  const { bookings } = useBookings()
+  const itemCount = productCount + bookings.length
   const { user, isAuthenticated, userType, logout } = useAuth()
   
   const navLinks = [

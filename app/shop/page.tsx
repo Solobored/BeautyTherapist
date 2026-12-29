@@ -4,6 +4,9 @@ import { useState, useMemo } from 'react'
 import { Search, SlidersHorizontal, Star, X } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
 import { Footer } from '@/components/footer'
+import { ServiceCard } from '@/components/services/service-card'
+import { TypeFilter, type ItemType } from '@/components/services/type-filter'
+import { useServices } from '@/hooks/use-bookings'
 import { ProductCard } from '@/components/product-card'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -32,6 +35,10 @@ export default function ShopPage() {
     [products]
   )
   
+  const { services, loading: servicesLoading, error: servicesError } = useServices()
+  const [itemType, setItemType] = useState<ItemType>('Todo')
+  const catalogLoading = itemType === 'Productos' ? loading : itemType === 'Servicios' ? servicesLoading : loading || servicesLoading
+  const catalogError = itemType === 'Productos' ? productsError : itemType === 'Servicios' ? servicesError : productsError || servicesError
   const filteredProducts = useMemo(() => {
     let result = [...products]
     
@@ -75,6 +82,14 @@ export default function ShopPage() {
     
     return result
   }, [products, searchQuery, selectedCategory, selectedBrand, priceRange, minRating, sortBy])
+  const filteredServices = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase('es-CL')
+    if (!query) return services
+    return services.filter((service) =>
+      `${service.name} ${service.description} ${service.brand}`.toLocaleLowerCase('es-CL').includes(query)
+    )
+  }, [services, searchQuery])
+  const hasVisibleResults = (itemType !== 'Servicios' && filteredProducts.length > 0) || (itemType !== 'Productos' && filteredServices.length > 0)
   
   const clearFilters = () => {
     setSearchQuery('')
@@ -101,12 +116,15 @@ export default function ShopPage() {
           {/* Header */}
           <div className="mb-8">
             <h1 className="font-serif text-3xl md:text-4xl font-semibold text-foreground mb-2">{t('shop.title')}</h1>
-            <p className="text-muted-foreground">{filteredProducts.length} products</p>
+            <p className="mb-4 text-muted-foreground">
+              {catalogLoading ? 'Cargando catálogo…' : catalogError ? 'No se pudo cargar el catálogo.' : `${filteredProducts.length} productos · ${filteredServices.length} servicios`}
+            </p>
+            <TypeFilter value={itemType} onChange={setItemType} />
           </div>
 
-          {productsError && (
+          {catalogError && (
             <p className="mb-6 text-sm text-destructive rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3">
-              {t('common.error')}: {productsError}
+              {t('common.error')}: {catalogError}
             </p>
           )}
           
@@ -264,18 +282,46 @@ export default function ShopPage() {
             
             {/* Product Grid */}
             <div className="flex-1">
-              {filteredProducts.length > 0 ? (
+              {catalogLoading ? (
+                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Cargando catálogo">
+                  {[...Array(6)].map((_, index) => (
+                    <div key={index} className="animate-pulse overflow-hidden rounded-2xl border border-border/50 bg-card p-3">
+                      <div className="aspect-square rounded-xl bg-muted" />
+                      <div className="mt-4 h-4 w-3/4 rounded-full bg-muted" />
+                      <div className="mt-3 h-4 w-1/2 rounded-full bg-muted" />
+                      <span className="sr-only">Cargando productos y servicios…</span>
+                    </div>
+                  ))}
+                </div>
+              ) : hasVisibleResults ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredProducts.map((product) => (
+                  {itemType !== 'Productos' && filteredServices.map((service) => (
+                    <ServiceCard key={service.id} service={service} />
+                  ))}
+                  {itemType !== 'Servicios' && filteredProducts.map((product) => (
                     <ProductCard key={product.id} product={product} />
                   ))}
                 </div>
-              ) : (
+              ) : catalogError ? null : (
                 <div className="text-center py-16">
-                  <p className="text-muted-foreground">No products found matching your criteria.</p>
-                  <Button variant="link" onClick={clearFilters} className="mt-2">
-                    {t('shop.clearFilters')}
-                  </Button>
+                  <p className="text-muted-foreground">
+                    {itemType === 'Servicios'
+                      ? searchQuery
+                        ? 'No encontramos servicios que coincidan con tu búsqueda.'
+                        : 'Aún no hay servicios publicados.'
+                      : itemType === 'Productos'
+                        ? products.length === 0 && !hasActiveFilters
+                          ? 'Aún no hay productos publicados.'
+                          : 'No encontramos productos que coincidan con tus criterios.'
+                        : products.length === 0 && services.length === 0
+                          ? 'Aún no hay productos ni servicios publicados.'
+                          : 'No encontramos productos ni servicios que coincidan con tus criterios.'}
+                  </p>
+                  {hasActiveFilters && (
+                    <Button variant="link" onClick={clearFilters} className="mt-2">
+                      {t('shop.clearFilters')}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Lock, Mail, ShieldCheck } from 'lucide-react'
+import { Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,6 +14,9 @@ export function SellerAccountCredentialsCard() {
   const [newEmail, setNewEmail] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -121,38 +124,65 @@ export function SellerAccountCredentialsCard() {
                 <Lock className="h-4 w-4" />
                 Contraseña actual
               </Label>
-              <Input
-                id="seller-current-password"
-                type="password"
-                placeholder="Tu contraseña actual"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                required
-              />
+              <div className="relative">
+                <Input
+                  id="seller-current-password"
+                  type={showCurrentPassword ? 'text' : 'password'}
+                  placeholder="Tu contraseña actual"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  className="pr-10"
+                  autoComplete="current-password"
+                  required
+                />
+                <button type="button" onClick={() => setShowCurrentPassword((visible) => !visible)}
+                  aria-label={showCurrentPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} aria-pressed={showCurrentPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                  {showCurrentPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="seller-new-password">Nueva contraseña</Label>
-              <Input
-                id="seller-new-password"
-                type="password"
-                placeholder="Mínimo 8 caracteres"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-              />
+              <div className="relative">
+                <Input
+                  id="seller-new-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  placeholder="Mínimo 8 caracteres"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  className="pr-10"
+                  autoComplete="new-password"
+                />
+                <button type="button" onClick={() => setShowNewPassword((visible) => !visible)}
+                  aria-label={showNewPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} aria-pressed={showNewPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                  {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="seller-confirm-password">Confirmar nueva contraseña</Label>
-              <Input
-                id="seller-confirm-password"
-                type="password"
-                placeholder="Repite la nueva contraseña"
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-              />
+              <div className="relative">
+                <Input
+                  id="seller-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  placeholder="Repite la nueva contraseña"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  className="pr-10"
+                  autoComplete="new-password"
+                />
+                <button type="button" onClick={() => setShowConfirmPassword((visible) => !visible)}
+                  aria-label={showConfirmPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} aria-pressed={showConfirmPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                  {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
             </div>
           </div>
 

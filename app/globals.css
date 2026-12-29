@@ -230,3 +230,13 @@
     display: none;
   }
 }
+
+/* Resumen de compra estilo boleta */
+.receipt {
+  background: var(--card);
+  padding: 1.5rem 1.25rem 2rem;
+  font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, monospace;
+  filter: drop-shadow(0 4px 12px rgb(0 0 0 / 0.12));
+  -webkit-mask: radial-gradient(7px at 50% 100%, #0000 98%, #000) 50% / 18px 100%;
+  mask: radial-gradient(7px at 50% 100%, #0000 98%, #000) 50% / 18px 100%;
+}
