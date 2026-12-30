@@ -12,6 +12,7 @@ type OrderRow = {
   buyer_email: string
   total: number
   items: unknown
+  bmi_visitor?: string | null
   payment_status: string
   order_status?: string
   mercadopago_payment_id?: string | null
@@ -25,6 +26,32 @@ type OrderItem = {
   name?: string
   quantity?: number
   price?: number
+}
+
+async function recordBmiPurchases(order: Pick<OrderRow, 'id' | 'items' | 'bmi_visitor'>) {
+  if (!order.bmi_visitor) return
+  const items = Array.isArray(order.items) ? order.items as OrderItem[] : []
+  const productIds = [...new Set(items.map((item) => item.product_id).filter((id): id is string => typeof id === 'string'))]
+  if (productIds.length === 0) return
+
+  try {
+    const { data: products, error: productsError } = await supabaseServer
+      .from('products').select('id, brand_id').in('id', productIds)
+    if (productsError) throw productsError
+    const rows = (products ?? []).map((product) => ({
+      brand_id: product.brand_id,
+      product_id: product.id,
+      type: 'purchase',
+      visitor: order.bmi_visitor,
+    }))
+    if (rows.length === 0) return
+    const { error } = await supabaseServer.from('bmi_events').insert(rows)
+    // Payment confirmations can arrive through both the webhook and return flow.
+    // A repeated purchase event is expected and should never block order confirmation.
+    if (error && error.code !== '23505') throw error
+  } catch (error) {
+    console.error('BMI purchase tracking failed', error)
+  }
 }
 
 type SellerNotificationBucket = {
@@ -173,6 +200,7 @@ async function fetchOrderForPostPayment(orderId: string) {
       buyer_email,
       total,
       items,
+      bmi_visitor,
       payment_status,
       order_status,
       mercadopago_payment_id,
@@ -307,6 +335,7 @@ export async function applyApprovedPaymentToOrder(orderId: string, payment: Paym
     if (String(order.mercadopago_payment_id) !== String(payment.id)) {
       return { ok: false as const, changed: false as const, reason: 'payment_id_mismatch' as const }
     }
+    await recordBmiPurchases(order)
     await ensureApprovedOrderNotifications(orderId)
     return { ok: true as const, changed: false as const, order }
   }
@@ -325,7 +354,7 @@ export async function applyApprovedPaymentToOrder(orderId: string, payment: Paym
     })
     .eq('id', orderId)
     .eq('payment_status', 'pending')
-    .select('id, buyer_name, buyer_email, total, items, payment_status, mercadopago_payment_id')
+    .select('id, buyer_name, buyer_email, total, items, bmi_visitor, payment_status, mercadopago_payment_id')
 
   if (upErr) {
     console.error('orders update payment', upErr)
@@ -334,6 +363,7 @@ export async function applyApprovedPaymentToOrder(orderId: string, payment: Paym
 
   const updated = updatedRows?.[0] as OrderRow | undefined
   if (updated) {
+    await recordBmiPurchases(updated)
     if (updated.items) {
       await decrementStockForOrderLines(updated.items as OrderLineJson[])
     }

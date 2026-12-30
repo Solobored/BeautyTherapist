@@ -123,7 +123,7 @@ function RegisterContent() {
     setIsLoading(true)
     
     try {
-      const success = await registerSeller({
+      const result = await registerSeller({
         brandName: sellerData.brandName,
         ownerName: sellerData.ownerName,
         email: sellerData.email,
@@ -134,10 +134,10 @@ function RegisterContent() {
         category: sellerData.category as 'skincare' | 'makeup' | 'both'
       })
       
-      if (success) {
+      if (result.success) {
         router.push('/seller/dashboard')
       } else {
-        setError(language === 'es' ? 'Error al crear la cuenta' : 'Failed to create account')
+        setError(result.error || (language === 'es' ? 'Error al crear la cuenta' : 'Failed to create account'))
       }
     } catch {
       setError(language === 'es' ? 'Ha ocurrido un error' : 'An error occurred')

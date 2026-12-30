@@ -25,6 +25,7 @@ import type { MapPinValue } from '@/components/checkout/AddressMapPicker'
 import { CHILE_SHIPPING_REGIONS } from '@/lib/chile-shipping'
 import { validateCommuneInRegion, getRegionForCommune, normalizeRegionCode, CHILE_REGIONS_COMMUNES } from '@/lib/chile-regions-communes'
 import { LATIN_AMERICA_COUNTRIES, getCountryByName } from '@/lib/latin-america-data'
+import { getBmiVisitor, trackBmi } from '@/lib/bmi/track'
 
 const AddressMapPicker = dynamic(
   () => import('@/components/checkout/AddressMapPicker').then((m) => m.AddressMapPicker),
@@ -63,6 +64,10 @@ function CheckoutContent() {
   const { t } = useLanguage()
   const { items, subtotal, clearCart, addItem } = useCart()
   const { bookings, total: servicesTotal, loaded: bookingsLoaded, removeBooking } = useBookings()
+  const bmiProductIds = useMemo(() => [...new Set(items.map((item) => item.id))].join(','), [items])
+  useEffect(() => {
+    bmiProductIds.split(',').filter(Boolean).forEach((id) => trackBmi(id, 'checkout'))
+  }, [bmiProductIds])
   const [stepIndex, setStepIndex] = useState(0)
   const [pickup, setPickup] = useState<{ address: string } | null>(null)
   const [geoKey, setGeoKey] = useState(0)
@@ -618,6 +623,7 @@ function CheckoutContent() {
         couponCode: onlyServices ? undefined : appliedCoupon?.code || couponCode || undefined,
         appointmentIds: bookings.map((b) => b.id),
         bookingToken: bookingToken(),
+        bmiVisitor: getBmiVisitor(),
       }
 
       const res = await fetch('/api/checkout', {

@@ -44,6 +44,8 @@ export type CheckoutRequestBody = {
   couponCode?: string
   appointmentIds?: string[]
   bookingToken?: string
+  /** Session-scoped, pseudonymous analytics id; sent only after analytics consent. */
+  bmiVisitor?: string
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -339,6 +341,7 @@ export async function POST(request: NextRequest) {
         buyer_phone: buyerPhone || null,
         user_id: null,
         buyer_access_token_hash: orderAccessTokenHash,
+        bmi_visitor: typeof body.bmiVisitor === 'string' && UUID_PATTERN.test(body.bmiVisitor) ? body.bmiVisitor : null,
         shipping_address: cleanAddress,
         items: validCheckoutItems.map((item) => ({
           product_id: item.productId,

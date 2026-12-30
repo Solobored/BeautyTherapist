@@ -3,6 +3,7 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseHostname = supabaseUrl ? new URL(supabaseUrl).hostname : undefined
 
 const nextConfig = {
+  distDir: process.env.BT_NEXT_DIST_DIR || '.next',
   async headers() {
     return [
       {

@@ -1,10 +1,10 @@
 import {
   LayoutDashboard, LineChart, Wallet, Receipt, Package, ClipboardList, FileText, Tags, Star, Sparkles,
-  Clapperboard, CalendarDays, Ticket, Store, Truck, type LucideIcon,
+  Clapperboard, CalendarDays, Ticket, Store, Truck, Lightbulb, type LucideIcon,
 } from 'lucide-react'
 
 export type SectionId =
-  | 'resumen' | 'ventas' | 'finanzas' | 'costos'
+  | 'inteligencia' | 'resumen' | 'ventas' | 'finanzas' | 'costos'
   | 'categorias' | 'destacados' | 'videos'
   | 'cupones' | 'resenas' | 'servicios'
   | 'mi-marca' | 'envios'
@@ -44,6 +44,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Marketing',
     items: [
+      { id: 'inteligencia', label: 'Inteligencia', icon: Lightbulb },
       { id: 'cupones', label: 'Cupones', icon: Ticket },
       { id: 'resenas', label: 'Reseñas', icon: Star },
     ],
@@ -60,6 +61,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const PRIMARY_MOBILE: SectionId[] = ['resumen', 'ventas', 'finanzas', 'costos']
 
 export const SECTION_TITLES: Record<SectionId, { title: string; subtitle: string }> = {
+  inteligencia: { title: 'Business & Marketing Intelligence', subtitle: 'Análisis comercial, oportunidades y seguimiento' },
   servicios: { title: 'Servicios y citas', subtitle: 'Agenda, servicios y horario de atención' },
   resumen: { title: 'Resumen', subtitle: 'El pulso de tu negocio de un vistazo' },
   ventas: { title: 'Ventas', subtitle: 'Pedidos, productos y clientes' },

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { Star, Minus, Plus, ShoppingBag, Heart, ChevronRight } from 'lucide-react'
@@ -16,6 +16,7 @@ import { useAuth } from '@/contexts/auth-context'
 import type { StoreProduct } from '@/lib/product-types'
 import { nationalFlatClp } from '@/lib/shipping'
 import { formatClp } from '@/lib/utils'
+import { trackBmi } from '@/lib/bmi/track'
 
 interface ProductDetailClientProps {
   product: StoreProduct
@@ -28,6 +29,7 @@ export function ProductDetailClient({ product, relatedProducts }: ProductDetailC
   const { isAuthenticated, userType, toggleWishlist, isInWishlist } = useAuth()
   const [quantity, setQuantity] = useState(1)
   const [selectedImage, setSelectedImage] = useState(0)
+  useEffect(() => { trackBmi(product.id, 'view') }, [product.id])
 
   const displayName = product.nameEs?.trim() || product.name || ''
   const displayDescription = product.descriptionEs?.trim() || product.description || ''
@@ -45,6 +47,7 @@ export function ProductDetailClient({ product, relatedProducts }: ProductDetailC
         : { label: `${t('product.inStock')} (${product.stock} ${t('common.units')})`, color: 'text-green-600' }
 
   const handleAddToCart = () => {
+    trackBmi(product.id, 'add_to_cart')
     for (let i = 0; i < quantity; i++) {
       addItem({
         id: product.id,

@@ -3,6 +3,30 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Booking, Service } from '@/lib/services'
 
 const EVENT = 'bt-bookings-changed'
+let bookingsRequest: Promise<Booking[]> | null = null
+let bookingsCache: { at: number; bookings: Booking[] } | null = null
+
+async function loadBookings(): Promise<Booking[]> {
+  if (bookingsCache && Date.now() - bookingsCache.at < 1_000) return bookingsCache.bookings
+  if (bookingsRequest) return bookingsRequest
+
+  bookingsRequest = (async () => {
+    const res = await fetch('/api/appointments', {
+      cache: 'no-store',
+      headers: { 'x-booking-token': bookingToken() },
+    })
+    if (!res.ok) throw new Error('No se pudieron cargar las citas.')
+    const bookings = (await res.json()).bookings ?? []
+    bookingsCache = { at: Date.now(), bookings }
+    return bookings
+  })()
+
+  try {
+    return await bookingsRequest
+  } finally {
+    bookingsRequest = null
+  }
+}
 
 export function bookingToken() {
   let token = localStorage.getItem('bt-booking-token')
@@ -13,7 +37,10 @@ export function bookingToken() {
   return token
 }
 
-export const notifyBookings = () => window.dispatchEvent(new Event(EVENT))
+export const notifyBookings = () => {
+  bookingsCache = null
+  window.dispatchEvent(new Event(EVENT))
+}
 
 /** Vuelve a consultar al regresar con "atrás", al volver a la pestaña y cada cierto tiempo. */
 export function useLiveRefresh(refresh: () => void, everyMs = 15_000) {
@@ -41,8 +68,7 @@ export function useBookings() {
   const [loaded, setLoaded] = useState(false)
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/appointments', { cache: 'no-store', headers: { 'x-booking-token': bookingToken() } })
-      if (res.ok) setBookings((await res.json()).bookings ?? [])
+      setBookings(await loadBookings())
     } catch { /* sin conexión: se mantiene lo último */ } finally { setLoaded(true) }
   }, [])
   useLiveRefresh(refresh)

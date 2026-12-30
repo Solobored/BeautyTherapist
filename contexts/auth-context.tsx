@@ -101,7 +101,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<{ success: boolean; redirectTo: string }>
   register: (email: string, password: string, type: 'buyer' | 'seller', data?: any) => Promise<boolean>
   registerBuyer: (data: Omit<Buyer, 'id' | 'type' | 'addresses' | 'wishlist' | 'coupons' | 'orders' | 'beautyPreferences'> & { password: string }) => Promise<boolean>
-  registerSeller: (data: Omit<Seller, 'id' | 'type'> & { password: string }) => Promise<boolean>
+    registerSeller: (data: Omit<Seller, 'id' | 'type'> & { password: string }) => Promise<{ success: boolean; error?: string }>
   changeSellerCredentials: (data: {
     currentPassword: string
     newEmail?: string
@@ -275,7 +275,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true
   }
   
-  const registerSeller = async (data: Omit<Seller, 'id' | 'type'> & { password: string }): Promise<boolean> => {
+  const registerSeller = async (data: Omit<Seller, 'id' | 'type'> & { password: string }): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await fetch('/api/seller/auth/register', {
         method: 'POST',
@@ -283,11 +283,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(data),
       })
       const json = await res.json().catch(() => ({}))
-      if (!res.ok || !json.seller) return false
+      if (!res.ok || !json.seller) return { success: false, error: json.error || 'No se pudo crear la cuenta de vendedor.' }
       setUser(json.seller as Seller)
-      return true
+      return { success: true }
     } catch {
-      return false
+      return { success: false, error: 'No se pudo conectar con el servidor. Inténtalo de nuevo.' }
     }
   }
 
@@ -504,7 +504,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (type === 'buyer') {
       return await registerBuyer({ email, password, ...data })
     } else {
-      return await registerSeller({ email, password, ...data })
+      return (await registerSeller({ email, password, ...data })).success
     }
   }
 

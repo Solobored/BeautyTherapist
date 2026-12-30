@@ -64,11 +64,11 @@ export async function POST(request: NextRequest) {
     brandName.length < 2 || brandName.length > 120 || !brandSlug ||
     ownerName.length < 2 || ownerName.length > 120 ||
     email.length > 254 || !EMAIL_PATTERN.test(email) ||
-    password.length < 12 || password.length > 256 ||
+    password.length !== 10 ||
     phone.length > 40 || country.length < 2 || country.length > 100 ||
     description.length > 2000
   ) {
-    return NextResponse.json({ error: 'Revisa los datos. La contraseña debe tener al menos 12 caracteres.' }, { status: 400 })
+    return NextResponse.json({ error: 'Revisa los datos. La contraseña debe tener exactamente 10 caracteres.' }, { status: 400 })
   }
 
   const { data: existingBrand, error: brandLookupError } = await supabaseServer
@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
   }
 
   const sellerId = createdUser.user.id
+  let setupStage = 'el perfil del vendedor'
   try {
     const { error: profileError } = await supabaseServer.from('profiles').insert({
       id: sellerId,
@@ -111,6 +112,7 @@ export async function POST(request: NextRequest) {
     })
     if (profileError) throw profileError
 
+    setupStage = 'la marca'
     const { data: brand, error: createBrandError } = await supabaseServer
       .from('brands')
       .insert({ owner_id: sellerId, brand_name: brandName, brand_slug: brandSlug, description, category, is_active: true })
@@ -118,6 +120,7 @@ export async function POST(request: NextRequest) {
       .single()
     if (createBrandError || !brand?.id) throw createBrandError ?? new Error('No se pudo crear la marca.')
 
+    setupStage = 'las credenciales'
     const { error: credentialError } = await supabaseServer.from('seller_auth_credentials').insert({
       seller_id: sellerId,
       email,
@@ -125,6 +128,7 @@ export async function POST(request: NextRequest) {
     })
     if (credentialError) throw credentialError
 
+    setupStage = 'la sesión'
     const sellerData = await fetchSellerUserById(sellerId)
     if (!sellerData) throw new Error('No se pudo cargar la cuenta recién creada.')
     const { sessionToken } = await createSellerSession(sellerId)
@@ -132,10 +136,10 @@ export async function POST(request: NextRequest) {
     setSellerSessionCookie(response, sessionToken)
     return response
   } catch (error) {
-    console.error('seller registration setup failed', error)
+    console.error('seller registration setup failed', { stage: setupStage, error })
     await supabaseServer.auth.admin.deleteUser(sellerId).catch((cleanupError) => {
       console.error('seller registration cleanup failed', cleanupError)
     })
-    return NextResponse.json({ error: 'No se pudo completar el registro. Revisa los datos e inténtalo de nuevo.' }, { status: 500 })
+    return NextResponse.json({ error: 'No se pudo guardar ' + setupStage + '. Comprueba los datos o inténtalo de nuevo.' }, { status: 500 })
   }
 }
