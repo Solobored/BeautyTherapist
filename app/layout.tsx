@@ -5,6 +5,7 @@ import { CartProvider } from '@/contexts/cart-context'
 import { AuthProvider } from '@/contexts/auth-context'
 import { Toaster } from 'sonner'
 import { CookieConsentBanner } from '@/components/cookie-consent-banner'
+import { BmiPageviews } from '@/components/bmi-pageviews'
 import { ConsentedAnalytics } from '@/components/consented-analytics'
 import { MaienFloatingAssistant } from '@/components/skin-analysis/maien-floating-assistant'
 import { MobileBottomNav } from '@/components/mobile-bottom-nav'
@@ -142,6 +143,7 @@ export default function RootLayout({
           </AuthProvider>
         </LanguageProvider>
         <ConsentedAnalytics />
+        <BmiPageviews />
         <Toaster richColors position="top-center" />
         <CookieConsentBanner />
       </body>

@@ -144,12 +144,46 @@ export function analyzeExternal(
   }
 
   for (const r of latest(of('trend'), (d) => norm(d.keyword))) {
-    const { keyword, before, now: current } = r.data
-    if (before <= 0 || current / before < 1.2) continue
-    const match = products.filter((p) => norm(`${p.name} ${p.nameEs ?? ''}`).includes(norm(keyword)))
-    out.push({ key: `trend:${norm(keyword).slice(0, 80)}`, area: 'Mercado', priority: 2, title: `Crece el interés por «${keyword}»`,
-      evidence: `Subió ${Math.round((current / before - 1) * 100)} % según tu registro. Es una sola observación.${stale(r)}`,
-      action: match.length ? `Publica un video o artículo con ${match.slice(0, 3).map(nameOf).join(', ')}.` : 'No tienes productos relacionados: evalúa sumarlos.' })
+    const d = r.data
+    const keyword = String(d.keyword ?? '').trim()
+    if (!keyword) continue
+    const termWords = new Set(norm(keyword).split(/[^a-z0-9]+/).filter((w) => w.length > 2))
+    const match = products.map((p) => {
+      const productWords = new Set(norm(`${p.name} ${p.nameEs ?? ''}`).split(/[^a-z0-9]+/).filter((w) => w.length > 2))
+      const common = [...termWords].filter((w) => productWords.has(w))
+      const ratio = common.length / Math.max(1, Math.min(termWords.size, productWords.size))
+      return { p, common, ratio }
+    }).filter((m) => m.common.length >= 2 || (termWords.size === 1 && [...termWords][0].length >= 6 && m.common.length === 1) || m.ratio >= 0.75)
+      .sort((a, b) => b.ratio - a.ratio)
+    const source = String(d.source ?? r.source ?? 'Fuente pública')
+    const rank = Number.isFinite(Number(d.rank)) ? Number(d.rank) : null
+    const isSellerSignal = d.signal === 'marketplace_bestseller'
+    const isMarketplaceSearch = d.signal === 'marketplace_search'
+    const maxAge = isMarketplaceSearch ? 14 : 7
+    if (Number.isFinite(Date.parse(r.created_at)) && now - Date.parse(r.created_at) > maxAge * 86_400_000) continue
+    const traffic = d.approxTraffic ? `; Google Trends reporta tráfico aproximado ${String(d.approxTraffic)}` : ''
+    const price = Number(d.price) > 0 ? `; precio observado ${clp(Number(d.price))}` : ''
+    const sold = Number(d.soldQuantity) > 0 ? `; ventas aproximadas informadas por la plataforma: ${Number(d.soldQuantity).toLocaleString('es-CL')}` : ''
+    const rankText = rank ? ` posición ${rank}` : ''
+    const freshness = stale(r)
+    if (match.length) {
+      const product = match[0].p
+      const signalText = isSellerSignal ? 'producto destacado entre los más vendidos' : isMarketplaceSearch ? 'búsqueda popular' : 'búsqueda en tendencia'
+      out.push({ key: `market-match:${product.id}:${norm(keyword).slice(0, 55)}`, productId: product.id, area: 'Mercado', priority: isSellerSignal ? 1 : 2,
+        title: `${nameOf(product)} coincide con una señal real del mercado`,
+        evidence: `${source}: «${keyword}» aparece como ${signalText}${rankText}${sold}${price}${traffic}${isSellerSignal ? '' : '; esta señal no equivale a ventas'}. Observado ${new Date(r.created_at).toLocaleDateString('es-CL')}.${freshness}`,
+        action: isSellerSignal
+          ? `Prioriza visibilizar ${nameOf(product)} y compara su precio (${clp(product.price)}) y margen con el precio público observado antes de decidir una promoción. El ranking del marketplace apoya la demanda de esa categoría; no garantiza tus ventas.`
+          : `Prueba contenido y visibilidad para ${nameOf(product)} usando el término «${keyword}». Es una señal de interés/búsqueda, no una confirmación de ventas; mide visitas, carritos y compras antes de invertir en anuncios.` })
+    } else if (isSellerSignal && rank != null && rank <= 5) {
+      out.push({ key: `market-gap:${norm(keyword).slice(0, 80)}`, area: 'Mercado', priority: 2, title: `Oportunidad de catálogo: ${keyword}`,
+        evidence: `${source}: posición ${rank} entre destacados de belleza${sold}${price}. No encontramos un producto suficientemente parecido en tu catálogo.${freshness}`,
+        action: `Antes de comprar inventario, valida proveedor, autenticidad, costo puesto en Chile, envío y margen. Si los números cierran, prueba con pocas unidades: el ranking es evidencia de demanda del marketplace, no garantía de venta para tu tienda.` })
+    } else if (d.signal === 'rising_search') {
+      out.push({ key: `trend:${norm(keyword).slice(0, 80)}`, area: 'Mercado', priority: 3, title: `Tema en tendencia: «${keyword}»`,
+        evidence: `${source}: apareció entre las búsquedas en alza${rankText}${traffic}. Esto mide interés de búsqueda, no unidades vendidas.${freshness}`,
+        action: 'Comprueba si algún producto o servicio tuyo responde directamente a esa búsqueda. Si no, no cambies el catálogo solo por esta señal; busca confirmación en ventas de marketplace y precios de competidores.' })
+    }
   }
 
   for (const p of products) {

@@ -40,7 +40,7 @@ export function ordersByProduct(orders: FinanceOrderRow[], from: number, to: num
 
 export function analyze(
   orders: FinanceOrderRow[], products: BmiProduct[], costs: ProductCosts,
-  web: WebStats, feeRate: number, now = Date.now(),
+  web: WebStats, feeRate: number, now = Date.now(), tax = 0, transport = 0, marketplaceRate = 0.005,
 ): Recommendation[] {
   const cur = unitsSold(orders, now - 30 * DAY, now + 1)
   const orderCounts = ordersByProduct(orders, now - 30 * DAY, now + 1)
@@ -62,10 +62,10 @@ export function analyze(
       add('low', { area: 'Inventario', priority: 1, title: `${name} se agotará pronto`,
         evidence: `Quedan ${p.stock} unidades, cerca de ${Math.ceil(daysLeft)} días al ritmo actual.`,
         action: `Compra unas ${Math.max(1, sold * 2 - p.stock)} unidades para cubrir 60 días.` })
-    } else if (sold === 0 && before === 0) {
-      add('idle', { area: 'Ventas', priority: 3, title: `${name} no se vende`,
-        evidence: `Sin ventas en 60 días y ${p.stock} unidades en stock.`,
-        action: 'Prueba destacarlo, mejorar las fotos o crear un cupón.' })
+    } else if (sold === 0 && before === 0 && (web[p.id]?.views ?? 0) >= 30) {
+      add('idle', { area: 'Ventas', priority: 2, title: `${name} recibe visitas pero aún no vende`,
+        evidence: `${web[p.id].views} visitas medidas y cero pedidos pagados en 60 días; quedan ${p.stock} unidades.`,
+        action: 'Revisa primero el costo total, precio, fotos, descripción y despacho. Cambia una cosa a la vez y compara las visitas y carritos de las siguientes dos semanas.' })
     }
     if (before >= 3 && sold <= before * 0.6) {
       add('drop', { area: 'Ventas', priority: 2, title: `Cayeron las ventas de ${name}`,
@@ -78,10 +78,11 @@ export function analyze(
       add('nocost', { area: 'Precios', priority: 3, title: `Falta el costo de ${name}`,
         evidence: 'Sin costo no se puede calcular la rentabilidad.', action: 'Cárgalo en la sección Costos.' })
     } else if (p.price > 0) {
-      const margin = (p.price * (1 - feeRate) - cost) / p.price
+      const netPrice = p.price / (1 + tax)
+      const margin = (netPrice - p.price * (feeRate + marketplaceRate) - cost - transport) / netPrice
       if (margin < 0.2) add('margin', { area: 'Precios', priority: margin <= 0 ? 1 : 2, title: `Margen bajo en ${name}`,
         evidence: `Margen estimado ${Math.round(margin * 100)} % con precio ${clp(p.price)} y costo ${clp(cost)}.`,
-        action: `Para un 30 % de margen, el precio mínimo es ${clp(cost / (1 - feeRate - 0.3))}. Evita descuentos.` })
+        action: `Para un 30 % de margen, el precio mínimo estimado es ${clp((cost + transport) / (0.7 / (1 + tax) - feeRate - marketplaceRate))}. Evita descuentos.` })
     }
 
     const w = web[p.id]

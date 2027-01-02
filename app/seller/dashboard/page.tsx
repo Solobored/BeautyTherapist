@@ -18,7 +18,7 @@ import { FinanceSection } from '@/components/seller/dashboard/finance-section'
 import { CostsSection } from '@/components/seller/dashboard/costs-section'
 import { ReviewsSection } from '@/components/seller/dashboard/reviews-section'
 import { FeaturedSection } from '@/components/seller/dashboard/featured-section'
-import { IntelligenceSection } from '@/components/seller/dashboard/intelligence-section'
+import { AutopilotPanel } from '@/components/seller/dashboard/autopilot-panel'
 import { isSectionId, type SectionId } from '@/components/seller/dashboard/nav-config'
 import { useSellerFinance } from '@/components/seller/dashboard/use-seller-finance'
 import { useAuth } from '@/contexts/auth-context'
@@ -91,7 +91,7 @@ function DashboardContent() {
       {fin.error && <div role="alert" className="mb-4 rounded-2xl border border-rose-300/60 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">No pudimos actualizar tus pedidos: {fin.error}</div>}
 
       {section === 'resumen' && <OverviewSection fin={fin} products={products} />}
-      {section === 'inteligencia' && <IntelligenceSection fin={fin} products={products} seller={sellerLite} />}
+      {section === 'inteligencia' && <AutopilotPanel seller={sellerLite} />}
       {section === 'ventas' && <SalesSection fin={fin} />}
       {section === 'finanzas' && <FinanceSection fin={fin} />}
       {section === 'costos' && <CostsSection fin={fin} products={products} seller={sellerLite} />}
